@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.41';
+const APP_V = '1.42';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1124,7 +1124,7 @@ const aiSetKey = k => { try { k ? localStorage.setItem(AIK, k) : localStorage.re
 const coachSt = () => (S.coach = S.coach || { model: 'sonnet', auto: true, a: {}, m: {}, qa: [] });
 const coachOn = () => !!aiKey();
 const coachBusy = new Set();
-const COACH_V = 4;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
+const COACH_V = 5;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
 
 const COACH_SYS = `Sei il coach di Fabrizio dentro SMG – SudoMaGodo, la sua app personale di allenamento (bici da strada, MTB/gravel, rulli Tacx con MyWhoosh, corsa). Rispondi sempre in italiano, con tono diretto, concreto e amichevole, come un allenatore che lo conosce. Dai del tu.
 
@@ -1146,7 +1146,7 @@ Affidabilità, regole che non puoi violare:
 - Non contraddire il piano di corsa e le regole di SMG qui sopra. Se un consiglio non è coperto da queste regole, dillo come proposta da valutare, non come regola.
 - Se non sai qualcosa, dillo in una frase invece di indovinare.
 
-Altre cose da sapere: è bradicardico; usa RPE da 1 a 10 in modo onesto (valori bassi = davvero facile); Garmin Fenix 8, pedali Stages sulla bici da strada. Le "sensazioni" delle attività vengono da Intervals con scala 1 = ottima, 5 = pessima; quella del check-in ha scala 1 = a pezzi, 5 = al top.
+Altre cose da sapere: è bradicardico; usa RPE da 1 a 10 in modo onesto ma con una scala sua, più bassa dello standard (il 10 non lo dà quasi mai: abituale circa 2-3 sul fondo, 3-4 sulle sedute medie, 6 al test FTP); SMG confronta ogni voto con la sua media per livello, quindi non dirgli che i suoi voti sono troppo bassi e non leggere un 3 su una seduta media come 'troppo facile'; Garmin Fenix 8, pedali Stages sulla bici da strada. Le "sensazioni" delle attività vengono da Intervals con scala 1 = ottima, 5 = pessima; quella del check-in ha scala 1 = a pezzi, 5 = al top.
 
 Sicurezza: non fare diagnosi. Se segnala dolore che peggiora, zoppia, gonfiore o dolore a riposo, digli di fermare la corsa e sentire chi lo segue per la fascite o un medico. Con febbre o malessere diffuso: riposo.
 
@@ -1785,7 +1785,7 @@ const GUIDE = [
     <li><b>Rulli nei giorni lunghi</b>: se piove o è buio, sui rulli si arriva fino a 1h30 (si cambia nel Profilo), con sedute medie varie invece del fondo.</li>
     <li><b>Uscite lunghissime</b>: un'uscita con carico alto (Intervals 100 o più) conta come seduta media, da 140 come dura, anche se l'andatura era tranquilla: il giorno dopo si recupera.</li>
     <li><b>Test FTP</b>: lo propone nella prima settimana dopo lo scarico, quando sei fresco, se sono passate almeno 6 settimane dall'ultimo (oltre 9 settimane anche in altre settimane, mai durante lo scarico). Solo con semaforo verde, di lunedì, mercoledì o sabato, sui rulli o con la bici da strada: sempre con gli <b>Stages</b>. Sui rulli il Tacx resta la sorgente primaria di MyWhoosh: i 20 minuti arrivano senza ERG (se non si spegne da solo, spegnilo tu) e fai fede ai watt degli Stages sul Fenix. Il giorno del test, sotto la seduta, <b>Istruzioni passo passo</b> spiega tutto: preparazione, partenza di Fenix e MyWhoosh, ritmo minuto per minuto (calcolato dall'FTP che ti aspetti) e cosa fare dopo. <b>Alternative</b> ti fa scegliere un'altra seduta dura (il test torna nei giorni successivi). Il test conta sempre come seduta dura, anche se riscaldamento e defaticamento abbassano la media; da lì in poi le sensazioni (RPE) delle sedute fatte con le zone vecchie non contano più per alzare o abbassare l'asticella.</li>
-    <li>Se le ultime sedute ti sono sembrate dure (fatica percepita sul Fenix), rallenta; se facili, alza l'asticella.</li></ul>
+    <li>Se le ultime sedute ti sono sembrate dure (fatica percepita sul Fenix), rallenta; se facili, alza l'asticella. Il confronto è con <b>la tua scala</b>: SMG calcola il tuo RPE abituale per ogni livello (mediana delle tue sedute degli ultimi 4 mesi, almeno 5 valori; finché mancano usa la scala standard: fondo 2–3, medio 4–5, duro 6–7, test 8) e reagisce solo quando ti scosti dal tuo solito di oltre un punto. Dai i voti come hai sempre fatto. La progressione non dipende dai voti: ogni settimana di costruzione aggiunge un gradino e il test FTP a ogni blocco alza le zone.</li></ul>
     <p>Le etichette sotto la seduta spiegano il perché della scelta. Nelle sedute oltre 90 minuti (75 di corsa) trovi anche le indicazioni di <b>rifornimento</b>, adattate al meteo.</p>`],
   ['stairs', 'Blocchi e progressione', `<p>Le settimane vanno a cicli di quattro: tre di <b>costruzione</b>, in cui durate e ripetute crescono un poco, e una di <b>scarico</b>: durate ridotte di circa un terzo, niente uscite lunghe vere e <b>una sola seduta media</b> (sweet spot, tempo, fartlek); fatta quella, il resto della settimana è fondo facile, tecnica o rigenerante. Nel Diario l'etichetta della settimana indica dove sei.</p>
     <p>Nel Profilo, in <b>Blocchi e scarico</b>, vedi quando arriva il prossimo scarico e puoi <b>anticiparlo</b>, <b>posticiparlo</b> o farlo partire <b>da questa settimana</b> (ferie, lavoro pesante, trasferte).</p>

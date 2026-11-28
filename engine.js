@@ -703,20 +703,36 @@ function dayInfo(state, d, assume) {
 }
 
 // fatica percepita: RPE (1-10) e sensazione (1 forte … 5 debole) delle ultime sedute, rispetto al previsto
-const RPE_EXP = { 1: 2.5, 2: 4, 3: 5.5, 4: 7, 5: 8 };
+// RPE di seduta atteso per livello, scala standard (CR-10): fondo 2-3, medio 4-5, duro 6-7, test/VO2max 8-9
+const RPE_EXP = { 1: 2, 2: 2.5, 3: 4.5, 4: 6.5, 5: 8 };
+// la tua scala: mediana dei tuoi RPE per livello negli ultimi 120 giorni (almeno 5 valori, ultimi 20),
+// tenuta tra standard −2 e standard +1 così non può scivolare troppo in basso
+function rpeNorm(state, date) {
+  const by = {};
+  Object.keys(state.activities || {}).filter(d => d < date && d >= addDays(date, -120)).sort().reverse().forEach(d =>
+    (state.activities[d] || []).forEach(a => { if (a.rpe && a.level) (by[a.level] = by[a.level] || []).push(+a.rpe); }));
+  const out = {};
+  for (const l of [1, 2, 3, 4, 5]) {
+    const v = (by[l] || []).slice(0, 20).sort((x, y) => x - y);
+    if (v.length >= 5) { const m = v.length % 2 ? v[(v.length - 1) / 2] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2; out[l] = Math.min(RPE_EXP[l] + 1, Math.max(RPE_EXP[l] - 2, m)); }
+    else out[l] = RPE_EXP[l];
+  }
+  return out;
+}
 function feedback(state, date, assume) {
-  const deltas = [], feels = [];
+  const deltas = [], feels = [], norm = rpeNorm(state, date);
   for (let k = 1; k <= 14 && (deltas.length < 4 || feels.length < 4); k++) {
     const d = addDays(date, -k);
     // dopo un test FTP le sensazioni delle sedute fatte con le zone vecchie non contano più (test compreso)
     if (state.profile && state.profile.lastTest && d <= state.profile.lastTest) break;
     const i = dayInfo(state, d, assume); if (!i) continue;
-    if (i.rpe && deltas.length < 4) deltas.push(+i.rpe - RPE_EXP[i.rpeLvl || i.level || 2]);   // confronto col livello dell'attività che ha l'RPE
+    if (i.rpe && deltas.length < 4) deltas.push(+i.rpe - norm[i.rpeLvl || i.level || 2]);   // confronto con il TUO solito per il livello dell'attività che ha l'RPE
     if (i.feel && feels.length < 4) feels.push(+i.feel);
   }
   const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
   const d = deltas.length >= 2 ? avg(deltas) : null, f = feels.length >= 2 ? avg(feels) : null;
-  return { tired: (d != null && d >= 1.5) || (f != null && f >= 3.8), easy: (d != null && d <= -1.5) || (f != null && f <= 1.8), rpeDelta: d, feel: f };
+  // soglie 1,2: rispetto al proprio solito anche uno scarto di poco più di un punto è un segnale
+  return { tired: (d != null && d >= 1.2) || (f != null && f >= 3.8), easy: (d != null && d <= -1.2) || (f != null && f <= 1.8), rpeDelta: d, feel: f, norm };
 }
 
 function context(state, date, assume) {
@@ -1335,6 +1351,6 @@ root.SMG = {
   ymd, parse, addDays, dow, monday, diffDays, hash, rng,
   SPORTS, ZONES, LEVELS, TEMPLATES, EXTRAS,
   defaultProfile, profileFor, indoorCap, blockTheme, THEMES, TR_W, GREEN, readiness, propose, alternatives, FOCUS_INFO, indoorVersion, build, stats, profileBars, targetText,
-  toIcu, icuEvent, isKey, activitySport, activityLevel, matchesPlan, dayInfo, isDeload, context, hrvStatus, blockWeek, feedback, nextDeload, dayCfg, nextTest, startMin, daylight, slotWx, DEF_AT
+  toIcu, icuEvent, isKey, activitySport, activityLevel, matchesPlan, dayInfo, rpeNorm, isDeload, context, hrvStatus, blockWeek, feedback, nextDeload, dayCfg, nextTest, startMin, daylight, slotWx, DEF_AT
 };
 })(typeof window !== 'undefined' ? window : globalThis);
