@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.49';
+const APP_V = '1.50';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1124,7 +1124,7 @@ const aiSetKey = k => { try { k ? localStorage.setItem(AIK, k) : localStorage.re
 const coachSt = () => (S.coach = S.coach || { model: 'sonnet', auto: true, a: {}, m: {}, qa: [] });
 const coachOn = () => !!aiKey();
 const coachBusy = new Set();
-const COACH_V = 12;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
+const COACH_V = 13;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
 
 const COACH_SYS = `Sei il coach di Fabrizio dentro SMG – SudoMaGodo, la sua app personale di allenamento (bici da strada, MTB/gravel, rulli Tacx con MyWhoosh, corsa). Rispondi sempre in italiano, con tono diretto, concreto e amichevole, come un allenatore che lo conosce. Dai del tu.
 
@@ -1142,6 +1142,7 @@ Ripresa della corsa dopo una fascite plantare (ripresa il 20/11/2026). Piano con
 Percorsi quasi sempre collinari: in salita conta la FC, non il passo. La FC di soglia della corsa (164) è vecchia e probabilmente troppo alta: si aggiorna col test di gennaio.
 
 Affidabilità, regole che non puoi violare:
+- REGOLA PRINCIPALE, prima di tutte: non inventare mai. Ogni numero, giorno, seduta o spiegazione che scrivi deve venire dai dati che ricevi o dalle regole qui sopra. Se qualcosa non è chiaro, non è nei dati o ha più spiegazioni possibili, scrivi chiaramente "non lo so" o "dai dati non si capisce" e, se serve, cosa servirebbe per capirlo. Fabrizio preferisce una risposta più corta e onesta a una completa ma inventata.
 - Usa solo i dati che ti vengono dati. Le sedute dei prossimi giorni sono SOLO quelle dell'elenco "Prossimi giorni": non inventarne altre e non dire che un giorno c'è bici o corsa se l'elenco dice riposo.
 - Per contare le corse usa il conteggio per settimana (lunedì-domenica) che ti viene dato, non finestre mobili.
 - Non contraddire il piano di corsa e le regole di SMG qui sopra. Se un consiglio non è coperto da queste regole, dillo come proposta da valutare, non come regola.
