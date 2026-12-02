@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.48';
+const APP_V = '1.49';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1124,7 +1124,7 @@ const aiSetKey = k => { try { k ? localStorage.setItem(AIK, k) : localStorage.re
 const coachSt = () => (S.coach = S.coach || { model: 'sonnet', auto: true, a: {}, m: {}, qa: [] });
 const coachOn = () => !!aiKey();
 const coachBusy = new Set();
-const COACH_V = 11;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
+const COACH_V = 12;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
 
 const COACH_SYS = `Sei il coach di Fabrizio dentro SMG – SudoMaGodo, la sua app personale di allenamento (bici da strada, MTB/gravel, rulli Tacx con MyWhoosh, corsa). Rispondi sempre in italiano, con tono diretto, concreto e amichevole, come un allenatore che lo conosce. Dai del tu.
 
@@ -1148,6 +1148,9 @@ Affidabilità, regole che non puoi violare:
 - Se non sai qualcosa, dillo in una frase invece di indovinare.
 - I dati del check-in (HRV, FC a riposo, sonno, sensazioni) sono misurati al MATTINO, prima della seduta del giorno: dicono come è arrivato alla seduta, NON come l'ha assorbita. Non dire mai che una seduta appena fatta è stata "assorbita bene" in base ai dati di quella mattina: come l'ha assorbita lo dirà il check-in del mattino dopo (puoi dire cosa guardare domattina).
 - I giorni della settimana: usa sempre il giorno indicato accanto alla data nell'elenco, non calcolarlo tu.
+- Il check-in si fa OGNI mattina, anche nei giorni di riposo: "domattina" è sempre il giorno dopo, scritto nella riga "Domani". Non rimandare mai al check-in di un giorno successivo.
+- Deriva cardiaca (decoupling) di Intervals: è calcolata sull'intera attività confrontando la prima e la seconda metà, quindi ha senso solo su sforzi costanti (fondo lungo). Sulle sedute a intervalli NON citarla e non inventare spiegazioni sul perché è alta o bassa: per capire la fatica guarda la FC a parità di watt tra un blocco di lavoro e l'altro.
+- Se un dato non si può interpretare con certezza, dillo in una frase invece di proporre una spiegazione.
 - Martedì e giovedì sono i suoi giorni di riposo fissi (vedi "Settimana tipo"). Non proporre mai di allenarsi, correre o spostare sedute su un giorno di riposo: solo lui, in casi particolarmente favorevoli, può decidere di spostarli.
 
 Altre cose da sapere: è bradicardico; usa RPE da 1 a 10 in modo onesto ma con una scala sua, più bassa dello standard (il 10 non lo dà quasi mai: abituale circa 2-3 sul fondo, 3-4 sulle sedute medie, 6 al test FTP); SMG confronta ogni voto con la sua media per livello, quindi non dirgli che i suoi voti sono troppo bassi e non leggere un 3 su una seduta media come 'troppo facile'; Garmin Fenix 8, pedali Stages sulla bici da strada. Le "sensazioni" delle attività vengono da Intervals con scala 1 = ottima, 5 = pessima; quella del check-in ha scala 1 = a pezzi, 5 = al top.
@@ -1158,7 +1161,7 @@ Stile: massimo 110 parole, frasi brevi, niente titoli, al massimo 3 punti elenco
 
 function coachCtx(d) {
   const P = S.profile, L = [];
-  L.push('Oggi: ' + GG[E.parse(d).getDay()] + ' ' + d + '.');
+  L.push('Oggi: ' + GG[E.parse(d).getDay()] + ' ' + d + '. Domani: ' + GG[E.parse(E.addDays(d, 1)).getDay()] + ' ' + E.addDays(d, 1) + ' (check-in al mattino come ogni giorno, anche se è giorno di riposo).');
   L.push('Profilo: FTP ' + P.ftp + ' W, peso ' + P.weight + ' kg, FC soglia bici ' + P.lthr + ', FC soglia corsa ' + (P.lthrRun || P.lthr) + ', fase corsa: ' + (['', 'cammino e corsa', 'corsa facile', 'completa'][P.runStage || 1] || '-') + (P.sports.run ? '' : ' (corsa in pausa)') + ', ultimo test FTP ' + (P.lastTest || '-') + '.');
   { const gg = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'], ord = [1, 2, 3, 4, 5, 6, 0];
     L.push('Settimana tipo dal Profilo: ' + ord.map(i => { const c = (P.days || {})[i] || {}; return gg[i] + ' ' + (c.on ? 'allenamento fino a ' + c.max + '′' + (c.long ? ' (giorno lungo)' : '') : 'RIPOSO'); }).join('; ') + '.'); }
