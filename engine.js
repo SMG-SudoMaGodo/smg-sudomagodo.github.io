@@ -1036,7 +1036,15 @@ function propose(state, date, opts) {
     if (s === 'run') {
       const stg = P.runStage || 1;
       if (ctx.yesterday && (ctx.yesterday.run || ctx.yesterday.sport === 'run')) x = 0;
-      if (ctx.runsWeek >= (stg < 3 ? 2 : 3)) x = 0;
+      const target = stg < 3 ? 2 : 3;
+      if (ctx.runsWeek >= target) x = 0;
+      else {
+        // corse che mancano all'obiettivo della settimana: più si avvicina la domenica, più la corsa diventa probabile
+        // (vale solo nei giorni di fondo: in fase 1-2 la corsa ha solo sedute facili)
+        let rem = 0; for (let d = date; ; d = addDays(d, 1)) { if (dayCfg(state, d).on) rem++; if (dow(d) === 0) break; }
+        const need = target - ctx.runsWeek;
+        x *= rem <= need + 1 ? 10 : rem <= need + 2 ? 3 : 1;
+      }
       if (stg < 3) x *= 0.8;
     }
     return x;
