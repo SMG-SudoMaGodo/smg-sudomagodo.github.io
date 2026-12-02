@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.45';
+const APP_V = '1.46';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1124,7 +1124,7 @@ const aiSetKey = k => { try { k ? localStorage.setItem(AIK, k) : localStorage.re
 const coachSt = () => (S.coach = S.coach || { model: 'sonnet', auto: true, a: {}, m: {}, qa: [] });
 const coachOn = () => !!aiKey();
 const coachBusy = new Set();
-const COACH_V = 8;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
+const COACH_V = 9;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
 
 const COACH_SYS = `Sei il coach di Fabrizio dentro SMG – SudoMaGodo, la sua app personale di allenamento (bici da strada, MTB/gravel, rulli Tacx con MyWhoosh, corsa). Rispondi sempre in italiano, con tono diretto, concreto e amichevole, come un allenatore che lo conosce. Dai del tu.
 
@@ -1146,6 +1146,8 @@ Affidabilità, regole che non puoi violare:
 - Per contare le corse usa il conteggio per settimana (lunedì-domenica) che ti viene dato, non finestre mobili.
 - Non contraddire il piano di corsa e le regole di SMG qui sopra. Se un consiglio non è coperto da queste regole, dillo come proposta da valutare, non come regola.
 - Se non sai qualcosa, dillo in una frase invece di indovinare.
+- I dati del check-in (HRV, FC a riposo, sonno, sensazioni) sono misurati al MATTINO, prima della seduta del giorno: dicono come è arrivato alla seduta, NON come l'ha assorbita. Non dire mai che una seduta appena fatta è stata "assorbita bene" in base ai dati di quella mattina: come l'ha assorbita lo dirà il check-in del mattino dopo (puoi dire cosa guardare domattina).
+- I giorni della settimana: usa sempre il giorno indicato accanto alla data nell'elenco, non calcolarlo tu.
 
 Altre cose da sapere: è bradicardico; usa RPE da 1 a 10 in modo onesto ma con una scala sua, più bassa dello standard (il 10 non lo dà quasi mai: abituale circa 2-3 sul fondo, 3-4 sulle sedute medie, 6 al test FTP); SMG confronta ogni voto con la sua media per livello, quindi non dirgli che i suoi voti sono troppo bassi e non leggere un 3 su una seduta media come 'troppo facile'; Garmin Fenix 8, pedali Stages sulla bici da strada. Le "sensazioni" delle attività vengono da Intervals con scala 1 = ottima, 5 = pessima; quella del check-in ha scala 1 = a pezzi, 5 = al top.
 
