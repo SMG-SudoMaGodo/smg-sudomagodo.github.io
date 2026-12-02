@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.47';
+const APP_V = '1.48';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1124,7 +1124,7 @@ const aiSetKey = k => { try { k ? localStorage.setItem(AIK, k) : localStorage.re
 const coachSt = () => (S.coach = S.coach || { model: 'sonnet', auto: true, a: {}, m: {}, qa: [] });
 const coachOn = () => !!aiKey();
 const coachBusy = new Set();
-const COACH_V = 10;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
+const COACH_V = 11;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
 
 const COACH_SYS = `Sei il coach di Fabrizio dentro SMG – SudoMaGodo, la sua app personale di allenamento (bici da strada, MTB/gravel, rulli Tacx con MyWhoosh, corsa). Rispondi sempre in italiano, con tono diretto, concreto e amichevole, come un allenatore che lo conosce. Dai del tu.
 
@@ -1276,11 +1276,44 @@ function coachBind(d) {
     const q = inp.value.trim(); if (!q) return; if (coachBusy.has('q')) return;
     const C = coachSt(); const it = { q, at: Date.now() }; C.qa = (C.qa || []).concat(it).slice(-10); inp.value = ''; save(); coachRedraw(d);
     coachBusy.add('q');
-    aiAsk(coachCtx(d) + '\n\nSeduta che SMG propone oggi: ' + coachToday(d) + '\n\nDomanda di Fabrizio: ' + q, 600)
+    (async () => { const ad = coachActDay(d); let det = ''; if (ad) { try { det = await coachActDetail(coachDayActs(ad.day), S.plans[ad.day]); } catch (e) {} } return aiAsk(coachCtx(d) + (det ? '\n\nUltima attività (' + ad.day + ') nel dettaglio:\n' + det : '') + '\n\nSeduta che SMG propone oggi: ' + coachToday(d) + '\n\nDomanda di Fabrizio: ' + q, 700); })()
       .then(t => { it.t = t; }).catch(e => { it.err = aiErr(e); }).finally(() => { coachBusy.delete('q'); save(); coachRedraw(d); });
   };
   go.onclick = send; inp.onkeydown = e => { if (e.key === 'Enter') send(); };
   document.querySelectorAll('[data-cretry]').forEach(b => b.onclick = () => { const C = coachSt(); if (b.dataset.cretry === 'm') delete C.m[d]; else { const ad = coachActDay(d); if (ad) C.a[ad.id] = { force: 1 }; } coachFill(d, true); });
+}
+// dettaglio per il coach: dati completi dell'attività su Intervals (con i blocchi) e struttura della seduta prevista
+async function coachActDetail(acts, pl) {
+  const P = S.profile, out = [];
+  if (pl && !pl.rest && pl.tid && E.TEMPLATES[pl.tid] && !pl.free) {
+    try {
+      const txt = E.toIcu(pl, E.build(pl, P), P).split('\n').filter(l => l.trim()).slice(0, 40).join('\n');
+      out.push('SEDUTA PREVISTA (testo inviato a Intervals/MyWhoosh; % = percentuale di FTP ' + P.ftp + ' W o della FC di soglia):\n' + txt);
+    } catch (e) {}
+  }
+  for (const a of acts) {
+    if (!a.id || !(S.icu && S.icu.key)) continue;
+    let x; try { x = await icuAct(encodeURIComponent(a.id) + '?intervals=true'); } catch (e) { out.push('Dettaglio di "' + (a.name || a.id) + '" non leggibile da Intervals (' + (e.status || 'rete') + ').'); continue; }
+    const r = v => v == null || v === '' ? null : Math.round(+v);
+    const sum = [
+      'durata ' + hms(x.moving_time || x.elapsed_time),
+      r(x.icu_average_watts || x.average_watts) != null ? 'potenza media ' + r(x.icu_average_watts || x.average_watts) + ' W' : '',
+      r(x.icu_weighted_avg_watts || x.weighted_average_watts) != null ? 'NP ' + r(x.icu_weighted_avg_watts || x.weighted_average_watts) + ' W' : '',
+      x.icu_intensity ? 'IF ' + (x.icu_intensity > 3 ? x.icu_intensity / 100 : x.icu_intensity).toFixed(2) : '',
+      r(x.average_heartrate) != null ? 'FC media ' + r(x.average_heartrate) : '', r(x.max_heartrate) != null ? 'FC max ' + r(x.max_heartrate) : '',
+      x.decoupling != null ? 'deriva cardiaca ' + (+x.decoupling).toFixed(1) + '%' : '',
+      r(x.average_cadence) != null ? 'cadenza media ' + r(x.average_cadence) : '',
+      r(x.icu_training_load) != null ? 'carico ' + r(x.icu_training_load) : ''
+    ].filter(Boolean).join(', ');
+    const zt = Array.isArray(x.icu_zone_times) ? x.icu_zone_times.filter(z => z && z.id && z.secs).map(z => z.id + ' ' + hms(z.secs)).join(', ') : '';
+    const iv = (x.icu_intervals || []).filter(i => i && (i.moving_time || i.elapsed_time) >= 20).slice(0, 40).map((i, k) =>
+      (k + 1) + '. ' + (i.type === 'WORK' ? 'LAVORO' : i.type === 'RECOVERY' ? 'recupero' : (i.type || 'tratto')) + (i.label ? ' "' + i.label + '"' : '') + ' ' + hms(i.moving_time || i.elapsed_time) +
+      (r(i.average_watts) != null ? ', ' + r(i.average_watts) + ' W medi' : '') + (r(i.max_watts) != null ? ' (max ' + r(i.max_watts) + ')' : '') +
+      (r(i.average_heartrate) != null ? ', FC ' + r(i.average_heartrate) + (r(i.max_heartrate) != null ? '/' + r(i.max_heartrate) : '') : '') +
+      (r(i.average_cadence) != null ? ', ' + r(i.average_cadence) + ' rpm' : '')).join('\n');
+    out.push('ATTIVITÀ REGISTRATA "' + (x.name || a.name || '') + '" (' + (x.type || a.sport) + ', potenza dai pedali Stages se presente: su MyWhoosh/Tacx la potenza letta è circa ' + Math.round((1 - (P.tacx && P.tacx.s ? P.tacx.t / P.tacx.s : 0.95)) * 100) + '% più bassa): ' + sum + (zt ? '\nTempo nelle zone di potenza: ' + zt : '') + (iv ? '\nBlocchi rilevati da Intervals:\n' + iv : '\nBlocchi: Intervals non ne ha rilevati.'));
+  }
+  return out.join('\n\n');
 }
 function coachToday(d) {
   const p = S.plans[d]; if (!p || p.rest || !p.tid || !E.TEMPLATES[p.tid]) return p && p.rest ? 'riposo' : 'nessuna';
@@ -1307,7 +1340,7 @@ function coachFill(d, manual) {
       acts.map(a => (E.SPORTS[a.sport] ? E.SPORTS[a.sport].name : a.sport) + ' "' + (a.name || '') + '", ' + a.min + ' minuti, carico ' + Math.round(a.load || 0) + ', livello ' + (E.LEVELS[a.level] || '-') + (a.rpe ? ', RPE ' + a.rpe : ', RPE non ancora inserito') + (a.feel ? ', sensazione ' + a.feel + '/5' : '')).join('; ') +
       '. Seduta proposta da SMG quel giorno: ' + (pl && !pl.rest && pl.tid && E.TEMPLATES[pl.tid] ? (pl.freeName || E.TEMPLATES[pl.tid].name) + ', ' + pl.dur + ' minuti, ' + E.LEVELS[pl.level] : 'nessuna (riposo o giorno libero)') +
       '.\nDimmi in breve: com\'è andata rispetto al previsto, una cosa da notare, e cosa conta per i prossimi giorni (seduta di domani o settimana). Se c\'è una corsa, dimmi a che punto sono del piano di ripresa.';
-    aiAsk(coachCtx(d) + '\n\n' + ask, 450).then(t => { C.a[ad.id] = { t, at: Date.now() }; }).catch(e => { C.a[ad.id] = { err: aiErr(e), sess: COACH_SESS }; })
+    coachActDetail(acts, pl).catch(() => '').then(det => aiAsk(coachCtx(d) + '\n\n' + (det ? det + '\n\n' : '') + ask + (det ? ' Usa i blocchi: confronta blocco per blocco con la seduta prevista (watt e FC rispetto agli obiettivi, blocchi completati, cali nell\'ultima parte, deriva cardiaca) e cita i numeri che contano.' : ''), 650)).then(t => { C.a[ad.id] = { t, at: Date.now() }; }).catch(e => { C.a[ad.id] = { err: aiErr(e), sess: COACH_SESS }; })
       .finally(() => {
         coachBusy.delete('a');
         const ks = Object.keys(C.a); if (ks.length > 40) ks.slice(0, ks.length - 40).forEach(k => delete C.a[k]);   // tiene gli ultimi 40
@@ -1817,7 +1850,7 @@ const GUIDE = [
     <li><b>Corsa</b>: riattivala quando la fascite lo permette. Fasi: cammino e corsa, corsa facile, completa. Ogni fase ha le sue sedute: nella <b>corsa facile</b> fondo, fondo in crescendo, corsa nel verde (terreno morbido) e passo corto e veloce (cadenza alta, utile per il piede); nella <b>completa</b> anche andature e allunghi, progressivo, ripetute lunghe in sweet spot, salite brevi, soglia, piramide e VO2max. Tempi da concordare con chi ti segue. Il passaggio di fase lo decidi tu nel Profilo. Piano di ripresa attuale: fino a metà dicembre 2 corse a settimana da 30–40′ facili; seconda metà di dicembre 2–3, una fino a 45–50′; inizio gennaio, solo se lo vuoi, test di corsa e fase completa. Per ora la corsa è un diversivo per il fondo, non per la qualità: conta che il piede stia bene, e restare allo stesso gradino anche a lungo va benissimo. Quando i criteri sono soddisfatti, il coach ti propone il gradino successivo; decidi tu. Si sale solo se i primi passi del mattino dopo non peggiorano, nessun fastidio dura e il gradino regge per 2 settimane; con un fastidio lieve si resta al gradino o si scende, ci si ferma solo con dolore forte o che peggiora. SMG punta a 2 corse a settimana e, se ne mancano, le propone con più insistenza nei giorni di fondo verso la fine della settimana; una corsa facile il giorno prima di una seduta chiave va bene. Una corsa scelta da te va al posto di un giorno di fondo, mai al posto di una seduta chiave o media, mai il giorno dopo un'altra corsa. Se la corsa ti sembra poca per il fiato, aggiungi 30–45′ di bici facile <b>dopo</b> la corsa, mai prima, e non il giorno prima di una seduta chiave se ti lascia le gambe pesanti. Per cuore e fiato 35–45′ di corsa facile valgono circa 50–70′ di bici facile; per piede e tendini no, ed è il piede a decidere i tempi della ripresa.</li>
     <li><b>Obiettivi della corsa</b>: i percorsi sono collinari, quindi il passo non dice quanto stai spingendo. Le sedute di corsa usano la <b>FC di soglia della corsa</b>: fondo sotto un tetto di battiti, tempo, sweet spot e soglia in una fascia di battiti (con l'RPE accanto); le ripetute brevi e forti (VO2max, 30/30, salite brevi) vanno a <b>RPE</b>, perché il cuore non fa in tempo a salire, e sul Fenix arrivano senza obiettivo. Su Intervals tieni aggiornata la FC di soglia della corsa: è quella che il Fenix usa per le fasce.</li>
     <li><b>Avviare la seduta di corsa sul Fenix</b>: Start → Corsa, poi tieni premuto Menu → Allenamento → Allenamenti (o Calendario allenamenti) → la seduta SMG → <b>Esegui allenamento</b>, e solo allora Start. Prima del via in alto devi vedere il primo passo (per esempio "Corsa molto facile 8:00"); se no parte una corsa libera, senza avvisi né fine seduta. Meglio selezionarla all'aperto, subito prima di partire: se la schermata resta ferma a lungo l'orologio può tornare al quadrante e perdere la seduta.</li>
-    <li><b>Coach AI</b>: con una chiave API di Anthropic (Profilo → Coach AI, poi <b>Salva e prova</b>: il riquadro verde "Collegato" conferma che funziona, quello rosso dice il motivo) in Oggi compare la card <b>Il coach</b>. Fa tre cose: commenta da solo le attività di oggi o di ieri appena arrivano da Intervals (interruttore <b>Commento automatico</b>); se nel check-in segni un dolore o scrivi una <b>nota per il coach</b> (es. "piede rigido ai primi passi") ti dice come regolarti; risponde alle domande che scrivi in fondo alla card. Conosce le ultime due settimane, le corse della settimana, le proposte di SMG per i prossimi 4 giorni e il piano di ripresa della corsa, e ha l'ordine di non contraddirlo e di non inventare dati. Non cambia mai la seduta: per cambiarla ti indica Alternative, Decido io o Oggi salto. Se qualcosa va storto la card mostra il motivo con <b>Riprova</b>; al massimo due tentativi automatici per commento, e i commenti già fatti non si ripagano riaprendo l'app. Ogni risposta costa una frazione di centesimo; la chiave resta solo sul telefono e non va nei backup. È un modello di linguaggio: se dice qualcosa che non torna con quanto concordato, segnalalo.</li>
+    <li><b>Coach AI</b>: con una chiave API di Anthropic (Profilo → Coach AI, poi <b>Salva e prova</b>: il riquadro verde "Collegato" conferma che funziona, quello rosso dice il motivo) in Oggi compare la card <b>Il coach</b>. Fa tre cose: commenta da solo le attività di oggi o di ieri appena arrivano da Intervals (interruttore <b>Commento automatico</b>); se nel check-in segni un dolore o scrivi una <b>nota per il coach</b> (es. "piede rigido ai primi passi") ti dice come regolarti; risponde alle domande che scrivi in fondo alla card. Conosce le ultime due settimane, le corse della settimana, le proposte di SMG per i prossimi 4 giorni e il piano di ripresa della corsa; per commentare un'attività legge da Intervals il dettaglio completo (potenza, NP, FC, deriva, zone e i singoli blocchi) e lo confronta blocco per blocco con la seduta prevista, e ha l'ordine di non contraddirlo e di non inventare dati. Non cambia mai la seduta: per cambiarla ti indica Alternative, Decido io o Oggi salto. Se qualcosa va storto la card mostra il motivo con <b>Riprova</b>; al massimo due tentativi automatici per commento, e i commenti già fatti non si ripagano riaprendo l'app. Ogni risposta costa una frazione di centesimo; la chiave resta solo sul telefono e non va nei backup. È un modello di linguaggio: se dice qualcosa che non torna con quanto concordato, segnalalo.</li>
     <li><b>Sedute chiave</b>: le sedute dure (livello Duro e Molto duro), i test FTP e, nella settimana di scarico, l'unica seduta media hanno una stella gialla: in Oggi l'etichetta <b>Seduta chiave</b> e un bordo dorato, nel Diario la stella accanto al nome. Sono quelle da non saltare: se il tempo è poco si accorcia il fondo degli altri giorni. Col semaforo arancione una seduta chiave dura non viene proposta (l'arancione consente al massimo una seduta media): slitta, e SMG la ripropone al primo giorno verde. Col rosso o quando stai male si saltano.</li>
     <li><b>Livello delle corse</b>: per decidere quanto è stata dura una corsa SMG guarda la frequenza cardiaca rispetto alla FC di soglia della corsa, non l'intensità di Intervals, che può venire dalla potenza stimata dal polso o da soglie di corsa vecchie.</li>
     <li><b>La tua settimana</b>: giorni attivi, giorni lunghi, durata massima e ora in cui esci di solito (serve per buio e meteo).</li>
