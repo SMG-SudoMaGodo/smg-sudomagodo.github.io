@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.51';
+const APP_V = '1.52';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -532,14 +532,14 @@ function extraHTML(id, d) {
 let ciDraft = null;
 function grabCI() {
   if (!document.getElementById('ciGo')) return;
-  const sel = document.querySelector('[data-feel].on'), ill = document.querySelector('[data-ill].on'), pain = document.getElementById('ci_pain');
+  const sel = document.querySelector('[data-feel].on'), ill = document.querySelector('[data-ill].on'), eve = document.querySelector('[data-eve].on'), pain = document.getElementById('ci_pain');
   const vals = {}; ['hrv', 'rhr', 'sleep', 'garmin'].forEach(k => { const el = document.getElementById('ci_' + k); if (el && el.dataset.typed) vals[k] = el.value; });
   const nt = document.getElementById('ci_note');
-  ciDraft = { feel: sel ? +sel.dataset.feel : null, ill: ill ? ill.dataset.ill : null, pain: pain ? pain.checked : null, note: nt ? nt.value : null, vals };
+  ciDraft = { feel: sel ? +sel.dataset.feel : null, ill: ill ? ill.dataset.ill : null, eve: eve ? eve.dataset.eve : null, pain: pain ? pain.checked : null, note: nt ? nt.value : null, vals };
 }
 function checkinHTML(d) {
   const c0 = S.checkins[d] || {}; const src = c0.src || {}; const dr = d === today() && ciDraft;
-  const c = dr ? Object.assign({}, c0, dr.feel != null ? { feel: dr.feel } : {}, dr.ill != null ? { ill: dr.ill || null } : {}, dr.pain != null ? { pain: dr.pain } : {}, dr.note != null ? { note: dr.note } : {}, dr.vals) : c0;
+  const c = dr ? Object.assign({}, c0, dr.feel != null ? { feel: dr.feel } : {}, dr.ill != null ? { ill: dr.ill || null } : {}, dr.eve != null ? { eve: dr.eve || null } : {}, dr.pain != null ? { pain: dr.pain } : {}, dr.note != null ? { note: dr.note } : {}, dr.vals) : c0;
   const f = (k, lab, unit, ph) => '<div class="field"><label>' + lab + '</label><div class="unit"><input inputmode="decimal" id="ci_' + k + '" value="' + (c[k] != null ? esc(c[k]) : '') + '" placeholder="' + ph + '"' + (dr && dr.vals && k in dr.vals ? ' data-typed="1"' : '') +
     (src[k] === 'icu' ? ' style="border-color:rgba(196,255,69,.5)"' : '') + '><span>' + unit + '</span></div></div>';
   const fromIcu = Object.values(src).includes('icu');
@@ -553,6 +553,8 @@ function checkinHTML(d) {
     f('sleep', 'Punteggio sonno', '/100', 'es. 78') + f('garmin', 'Training Readiness', '/100', 'facoltativo') + '</div>' +
     '<label class="check"><span class="switch"><input type="checkbox" id="ci_pain"' + (c.pain ? ' checked' : '') + '><i></i></span>Qualche dolore o acciacco oggi</label>' +
     (coachOn() ? '<div class="field" style="margin:0 0 14px"><label>Nota per il coach (facoltativa)</label><input id="ci_note" maxlength="200" value="' + esc(c.note || '') + '" placeholder="es. piede un po\' rigido ai primi passi" autocomplete="off"></div>' : '') +
+    '<div class="ctl" style="margin:0 0 14px"><div class="lab">Ieri sera</div><div class="chips" style="flex-wrap:wrap">' +
+    [['', 'Tranquilla'], ['late', 'A letto tardi'], ['party', 'Goliardica (alcol, poco sonno)']].map(([v, l]) => '<button class="chip' + ((c.eve || '') === v ? ' on' : '') + '" data-eve="' + v + '">' + l + '</button>').join('') + '</div></div>' +
     '<div class="ctl" style="margin:0 0 14px"><div class="lab">Malanno</div><div class="chips" style="flex-wrap:wrap">' +
     [['', 'No'], ['neck', 'Raffreddore, gola'], ['body', 'Febbre, dolori diffusi']].map(([v, l]) => '<button class="chip' + ((c.ill || '') === v ? ' on' : '') + '" data-ill="' + v + '">' + l + '</button>').join('') + '</div></div>' +
     '<button class="btn hot full" id="ciGo">Calcola il semaforo</button></div>';
@@ -1124,7 +1126,7 @@ const aiSetKey = k => { try { k ? localStorage.setItem(AIK, k) : localStorage.re
 const coachSt = () => (S.coach = S.coach || { model: 'sonnet', auto: true, a: {}, m: {}, qa: [] });
 const coachOn = () => !!aiKey();
 const coachBusy = new Set();
-const COACH_V = 14;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
+const COACH_V = 15;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
 
 const COACH_SYS = `Sei il coach di Fabrizio dentro SMG – SudoMaGodo, la sua app personale di allenamento (bici da strada, MTB/gravel, rulli Tacx con MyWhoosh, corsa). Rispondi sempre in italiano, con tono diretto, concreto e amichevole, come un allenatore che lo conosce. Dai del tu.
 
@@ -1148,6 +1150,7 @@ Affidabilità, regole che non puoi violare:
 - Per contare le corse usa il conteggio per settimana (lunedì-domenica) che ti viene dato, non finestre mobili.
 - Non contraddire il piano di corsa e le regole di SMG qui sopra. Se un consiglio non è coperto da queste regole, dillo come proposta da valutare, non come regola.
 - Se non sai qualcosa, dillo in una frase invece di indovinare.
+- Serata precedente nel check-in ("ieri sera a letto tardi" o "goliardica": alcol, poco sonno): HRV basso, FC a riposo alta e sonno scarso di quella mattina dipendono soprattutto dalla serata, non dall'allenamento. Non usarli per dire che è stanco per il carico o che il recupero da una seduta è lento; dillo così com'è, senza prediche, e guarda il giorno dopo. Dopo una serata goliardica SMG propone solo fondo.
 - I dati del check-in (HRV, FC a riposo, sonno, sensazioni) sono misurati al MATTINO, prima della seduta del giorno: dicono come è arrivato alla seduta, NON come l'ha assorbita. Non dire mai che una seduta appena fatta è stata "assorbita bene" in base ai dati di quella mattina: come l'ha assorbita lo dirà il check-in del mattino dopo (puoi dire cosa guardare domattina).
 - I giorni della settimana: usa sempre il giorno indicato accanto alla data nell'elenco, non calcolarlo tu.
 - Il check-in si fa OGNI mattina, anche nei giorni di riposo: "domattina" è sempre il giorno dopo, scritto nella riga "Domani". Non rimandare mai al check-in di un giorno successivo.
@@ -1174,7 +1177,7 @@ function coachCtx(d) {
   for (let k = 14; k >= 0; k--) {
     const x = E.addDays(d, -k), c = S.checkins[x] || {}, pl = S.plans[x], ac = (S.activities[x] || []).filter(a => a.min >= 10);
     const ci = [c.feel ? 'come sta ' + c.feel + '/5' : '', c.hrv != null ? 'HRV ' + c.hrv : '', c.rhr != null ? 'FC riposo ' + c.rhr : '', c.sleep != null ? 'sonno ' + c.sleep : '',
-      c.pain ? 'DOLORE o acciacco segnalato' : '', c.ill ? (c.ill === 'body' ? 'febbre/malessere' : 'raffreddore/gola') : '', c.note ? 'nota: "' + c.note + '"' : ''].filter(Boolean).join(', ');
+      c.pain ? 'DOLORE o acciacco segnalato' : '', c.ill ? (c.ill === 'body' ? 'febbre/malessere' : 'raffreddore/gola') : '', c.eve ? (c.eve === 'party' ? 'IERI SERA GOLIARDICA (alcol, poco sonno)' : 'ieri sera a letto tardi') : '', c.note ? 'nota: "' + c.note + '"' : ''].filter(Boolean).join(', ');
     const pr = pl && !pl.rest && pl.tid && E.TEMPLATES[pl.tid] ? (pl.freeName || E.TEMPLATES[pl.tid].name) + ' (' + E.SPORTS[pl.sport].name + ', ' + pl.dur + '′, ' + E.LEVELS[pl.level] + (E.isKey(pl) ? ', chiave' : '') + ', ' + ({ done: 'fatta', skipped: 'saltata', planned: 'da fare' }[pl.status] || pl.status) + ')' : pl && pl.rest ? 'riposo' : '';
     const at = ac.map(a => (E.SPORTS[a.sport] ? E.SPORTS[a.sport].name : a.sport) + ' "' + (a.name || '') + '" ' + a.min + '′, carico ' + Math.round(a.load || 0) + ', ' + (E.LEVELS[a.level] || '') + (a.rpe ? ', RPE ' + a.rpe : '') + (a.feel ? ', sensazione ' + a.feel + '/5' : '')).join(' + ');
     if (ci || pr || at) L.push(x + ' | ' + (ci || '-') + ' | ' + (pr || '-') + ' | ' + (at || '-'));
@@ -1395,6 +1398,7 @@ function bindOggi(p) {
   on('bkNow', () => { exportBackup(); render(); });
   on('bkLater', () => { S.backupSnooze = Date.now() + 7 * 86400e3; save(); render(); });
   document.querySelectorAll('[data-ill]').forEach(b => b.onclick = () => document.querySelectorAll('[data-ill]').forEach(x => x.classList.toggle('on', x === b)));
+  document.querySelectorAll('[data-eve]').forEach(b => b.onclick = () => document.querySelectorAll('[data-eve]').forEach(x => x.classList.toggle('on', x === b)));
   ['hrv', 'rhr', 'sleep', 'garmin'].forEach(k => { const el = document.getElementById('ci_' + k); if (el) el.oninput = () => { el.dataset.typed = 1; }; });
   document.querySelectorAll('[data-feel]').forEach(b => b.onclick = () => {
     document.querySelectorAll('[data-feel]').forEach(x => x.classList.toggle('on', x === b));
@@ -1413,6 +1417,7 @@ function bindOggi(p) {
     c.pain = document.getElementById('ci_pain').checked;
     const nEl = document.getElementById('ci_note'); if (nEl) { const nv = nEl.value.trim(); if (nv) c.note = nv; else delete c.note; }
     const illSel = document.querySelector('[data-ill].on'); c.ill = illSel && illSel.dataset.ill || null;
+    const eveSel = document.querySelector('[data-eve].on'); if (eveSel && eveSel.dataset.eve) c.eve = eveSel.dataset.eve; else delete c.eve;
     const r0 = E.readiness(Object.assign({}, S.checkins, { [d]: c }), d) || {};
     c.snap = { at: Date.now(), score: r0.score, light: r0.light };
     SNAPK.forEach(k => { c.snap[k] = c[k] == null || c[k] === '' ? null : +c[k]; });
@@ -1793,7 +1798,7 @@ const sheetOpen = () => $('#sheet').classList.contains('on');
 /* ------------------------------------------------------------------ */
 const GUIDE = [
   ['check', 'Ogni mattina', `<ol><li>Apri SMG: scarica da solo HRV, FC a riposo, sonno, peso e le attività di ieri da Intervals.icu.</li>
-    <li>Tocca la faccina che ti rappresenta e premi <b>Calcola il semaforo</b>. Se hai un acciacco, attiva l'interruttore; con il coach attivo puoi anche scrivere una <b>nota per il coach</b> (per esempio com'è il piede ai primi passi) e la sua risposta compare nella card Il coach.</li>
+    <li>Tocca la faccina che ti rappresenta e premi <b>Calcola il semaforo</b>. In <b>Ieri sera</b> scegli Tranquilla, A letto tardi o Goliardica (alcol, poco sonno): dopo una serata così HRV e FC a riposo peggiorano per motivi che non sono l'allenamento, quindi quella mattina non entra nelle tue medie personali (che restano pulite per i giorni dopo) e il coach non la scambia per fatica da carico; dopo una serata goliardica SMG propone solo fondo. Se hai un acciacco, attiva l'interruttore; con il coach attivo puoi anche scrivere una <b>nota per il coach</b> (per esempio com'è il piede ai primi passi) e la sua risposta compare nella card Il coach.</li>
     <li>La seduta parte da sola verso Intervals e arriva su Fenix, Edge e MyWhoosh. Per non aspettare, apri Garmin Connect.</li></ol>
     <p>Se i campi della notte sono vuoti, l'orologio non ha ancora sincronizzato: apri Garmin Connect e lascialo sincronizzare. Poi torna su SMG: finché i dati mancano li ricontrolla da solo ogni minuto (fino a mezzogiorno) e li inserisce appena arrivano, senza perdere quello che hai già scelto. Va bene anche la sola faccina.</p>`],
   ['tl', 'Semaforo e indicatori', `<p><b>Verde</b>: via libera, anche sedute dure. <b>Arancione</b>: al massimo ritmo medio. <b>Rosso</b>: solo recupero; con un punteggio molto basso, riposo.</p>

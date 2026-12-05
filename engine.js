@@ -570,10 +570,14 @@ function defaultProfile(today) {
 /* ------------------------------------------------------------------ */
 /* Prontezza                                                           */
 /* ------------------------------------------------------------------ */
+// mattine dopo una serata (a letto tardi o goliardica): HRV e FC a riposo ne risentono per motivi che non sono l'allenamento,
+// quindi non entrano nelle medie personali né nella media della settimana (il dato del giorno stesso invece conta)
+const eveOff = c => !!(c && (c.eve === 'late' || c.eve === 'party'));
 function baseline(checkins, date, key, days) {
   const vals = [];
   for (let i = 1; i <= (days || 28); i++) {
     const c = checkins[addDays(date, -i)];
+    if (eveOff(c)) continue;
     if (c && c[key] != null && c[key] !== '' && !isNaN(+c[key])) vals.push(+c[key]);
     if (vals.length >= 14) break;
   }
@@ -583,15 +587,15 @@ function baseline(checkins, date, key, days) {
 
 // HRV: media degli ultimi 7 giorni confrontata con la norma personale (media e variabilità di 60 giorni)
 function hrvStatus(checkins, date) {
-  const val = d => { const c = checkins[d]; return c && c.hrv != null && c.hrv !== '' && !isNaN(+c.hrv) ? +c.hrv : null; };
-  const week = []; for (let i = 0; i < 7; i++) { const v = val(addDays(date, -i)); if (v != null) week.push(v); }
+  const val = (d, keep) => { const c = checkins[d]; if (!keep && eveOff(c)) return null; return c && c.hrv != null && c.hrv !== '' && !isNaN(+c.hrv) ? +c.hrv : null; };
+  const week = []; for (let i = 0; i < 7; i++) { const v = val(addDays(date, -i), i === 0); if (v != null) week.push(v); }
   const base = []; for (let i = 1; i <= 60; i++) { const v = val(addDays(date, -i)); if (v != null) base.push(v); }
   if (week.length < 3 || base.length < 14) return null;
   const mean = base.reduce((a, b) => a + b, 0) / base.length;
   const sd = Math.sqrt(base.reduce((a, b) => a + (b - mean) * (b - mean), 0) / (base.length - 1));
   const half = Math.max(0.75 * sd, mean * 0.04);
   const w7 = week.reduce((a, b) => a + b, 0) / week.length;
-  const today = val(date);
+  const today = val(date, true);
   return { week: w7, mean, lo: mean - half, hi: mean + half, status: w7 < mean - half ? 'low' : w7 > mean + half ? 'high' : 'ok',
            dip: today != null && today < mean - 2 * sd, days: base.length };
 }
@@ -653,6 +657,8 @@ function readiness(checkins, date) {
   if (c.pain) { add('Dolori', 'sì', -15); why.push('qualche dolore'); }
   if (c.ill === 'neck') { add('Malanno', 'raffreddore o gola', -10); why.push('raffreddore o mal di gola'); }
   if (c.ill === 'body') { add('Malanno', 'febbre o dolori diffusi', -35); why.push('febbre o malessere'); }
+  if (c.eve === 'late') { add('Ieri sera', 'a letto tardi', 0); why.push('serata lunga ieri'); }
+  if (c.eve === 'party') { add('Ieri sera', 'goliardica (alcol, poco sonno)', 0); why.push('serata goliardica ieri'); }
   s = clamp(Math.round(s), 5, 100);
   const own = s;
   if (c.garmin) {                                   // Training Readiness, se inserita: pesa il 25% (dal 25/10: col 50% il carico contava due volte)
@@ -943,6 +949,7 @@ function propose(state, date, opts) {
 
   /* --- intensità massima --- */
   let maxL = light === 'green' ? 5 : light === 'yellow' ? (rd && rd.score >= 60 ? 3 : 2) : 1;
+  if (((state.checkins || {})[date] || {}).eve === 'party' && maxL > 2) { maxL = 2; reasons.push('Serata goliardica ieri: oggi solo fondo, la qualità renderebbe poco. Si riparte domani'); }
   if (deload) {
     // scarico: una sola seduta media (livello 3) nella settimana, le altre facili
     let med = 0;
