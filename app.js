@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.52';
+const APP_V = '1.53';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1531,6 +1531,21 @@ function bindFitness() {
   const hide = () => { gH.style.display = 'none'; tip.style.display = 'none'; };
   hit.addEventListener('pointermove', show); hit.addEventListener('pointerdown', show); hit.addEventListener('pointerleave', hide);
 }
+// "Ieri sera" anche a posteriori (ultimi 14 giorni, prima di oggi): tiene pulite le medie personali di HRV e FC a riposo
+function eveRowHTML(d) {
+  const t = today(), c = S.checkins[d];
+  if (!c || d >= t || d < E.addDays(t, -14)) return '';
+  return '<div class="d mut" style="font-size:13px;font-weight:600;margin:14px 2px 8px">La sera prima</div><div class="chips" style="flex-wrap:wrap">' +
+    [['', 'Tranquilla'], ['late', 'A letto tardi'], ['party', 'Goliardica']].map(([v, l]) => '<button class="chip' + ((c.eve || '') === v ? ' on' : '') + '" data-peve="' + v + '">' + l + '</button>').join('') +
+    '</div><div class="mut" style="font-size:12.5px;margin:6px 2px 0">Se la segni, HRV e FC a riposo di quella mattina non entrano nelle tue medie. La proposta già fatta resta.</div>';
+}
+function bindEveRow(d) {
+  document.querySelectorAll('[data-peve]').forEach(b => b.onclick = () => {
+    const c = S.checkins[d]; if (!c) return;
+    if (b.dataset.peve) c.eve = b.dataset.peve; else delete c.eve;
+    save(); document.querySelectorAll('[data-peve]').forEach(x => x.classList.toggle('on', x === b));
+  });
+}
 function renderDiario() {
   const t = today(); const mon = E.addDays(E.monday(t), weekOff * 7); const sun = E.addDays(mon, 6);
   const a = E.parse(mon), b = E.parse(sun);
@@ -1591,16 +1606,17 @@ function renderDiario() {
     if (d === t && !(S.activities[d] || []).some(a => a.min >= 1)) { go('oggi'); return; }
     if (d > t) { openSpecialSheet(d); return; }
     if (!p || p.rest) {
-      // giorno di riposo (o senza proposta) in cui ti sei allenato: si apre lo stesso, con le attività
-      const acts = todayActsHTML(d, p || { rest: true });
-      if (acts) openSheet('<div class="d mut" style="font-size:14px;font-weight:600;margin:0 2px 10px">' + longDate(d) + '</div>' + acts);
+      // giorno di riposo (o senza proposta): si apre con le attività e/o la serata precedente
+      const acts = todayActsHTML(d, p || { rest: true }), ev = eveRowHTML(d);
+      if (acts || ev) openSheet('<div class="d mut" style="font-size:14px;font-weight:600;margin:0 2px 10px">' + longDate(d) + '</div>' + acts + ev, () => bindEveRow(d));
       return;
     }
     let extra = '';
     if (d < t) extra = '<div class="row" style="margin-top:4px"><button class="btn" data-set="done">' + ico('check') + 'Fatta</button><button class="btn" data-set="skipped">' + ico('x') + 'Saltata</button></div>';
     const acts = todayActsHTML(d, p);
     openSheet('<div class="d mut" style="font-size:14px;font-weight:600;margin:0 2px 10px">' + longDate(d) + '</div>' + acts +
-      (acts ? '<div class="d mut" style="font-size:13px;font-weight:600;margin:14px 2px 8px">Proposta di SMG</div>' : '') + workoutHTML(p, true) + extra, () => {
+      (acts ? '<div class="d mut" style="font-size:13px;font-weight:600;margin:14px 2px 8px">Proposta di SMG</div>' : '') + workoutHTML(p, true) + extra + eveRowHTML(d), () => {
+      bindEveRow(d);
       document.querySelectorAll('[data-set]').forEach(x => x.onclick = () => { p.status = x.dataset.set; save(); closeSheet(); render(); });
     });
   });
@@ -1798,7 +1814,7 @@ const sheetOpen = () => $('#sheet').classList.contains('on');
 /* ------------------------------------------------------------------ */
 const GUIDE = [
   ['check', 'Ogni mattina', `<ol><li>Apri SMG: scarica da solo HRV, FC a riposo, sonno, peso e le attività di ieri da Intervals.icu.</li>
-    <li>Tocca la faccina che ti rappresenta e premi <b>Calcola il semaforo</b>. In <b>Ieri sera</b> scegli Tranquilla, A letto tardi o Goliardica (alcol, poco sonno): dopo una serata così HRV e FC a riposo peggiorano per motivi che non sono l'allenamento, quindi quella mattina non entra nelle tue medie personali (che restano pulite per i giorni dopo) e il coach non la scambia per fatica da carico; dopo una serata goliardica SMG propone solo fondo. Se hai un acciacco, attiva l'interruttore; con il coach attivo puoi anche scrivere una <b>nota per il coach</b> (per esempio com'è il piede ai primi passi) e la sua risposta compare nella card Il coach.</li>
+    <li>Tocca la faccina che ti rappresenta e premi <b>Calcola il semaforo</b>. In <b>Ieri sera</b> scegli Tranquilla, A letto tardi o Goliardica (alcol, poco sonno): dopo una serata così HRV e FC a riposo peggiorano per motivi che non sono l'allenamento, quindi quella mattina non entra nelle tue medie personali (che restano pulite per i giorni dopo) e il coach non la scambia per fatica da carico; dopo una serata goliardica SMG propone solo fondo. Se te ne sei dimenticato, puoi segnarla anche dopo (fino a 14 giorni prima): nel <b>Diario</b> tocca il giorno e scegli in <b>La sera prima</b>. Se hai un acciacco, attiva l'interruttore; con il coach attivo puoi anche scrivere una <b>nota per il coach</b> (per esempio com'è il piede ai primi passi) e la sua risposta compare nella card Il coach.</li>
     <li>La seduta parte da sola verso Intervals e arriva su Fenix, Edge e MyWhoosh. Per non aspettare, apri Garmin Connect.</li></ol>
     <p>Se i campi della notte sono vuoti, l'orologio non ha ancora sincronizzato: apri Garmin Connect e lascialo sincronizzare. Poi torna su SMG: finché i dati mancano li ricontrolla da solo ogni minuto (fino a mezzogiorno) e li inserisce appena arrivano, senza perdere quello che hai già scelto. Va bene anche la sola faccina.</p>`],
   ['tl', 'Semaforo e indicatori', `<p><b>Verde</b>: via libera, anche sedute dure. <b>Arancione</b>: al massimo ritmo medio. <b>Rosso</b>: solo recupero; con un punteggio molto basso, riposo.</p>
