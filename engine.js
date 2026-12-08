@@ -1111,7 +1111,13 @@ function propose(state, date, opts) {
   /* --- motivi e sfida --- */
   const atTxt = slot ? ' alle ' + hhmm(at) : '';
   if (bad === 2 && sport === 'indoor') reasons.push('Pioggia prevista' + atTxt + ': meglio i rulli');
-  else if (bad === 1 && sport === 'indoor') reasons.push('Meteo incerto' + atTxt + ': rulli al riparo');
+  else if (bad === 1 && sport === 'indoor') {
+    // "incerto" solo se c'è davvero rischio pioggia; se è solo freddo si dice freddo (8/12: asciutto e 1 °C letto come "incerto")
+    const wet = slot ? slot.rain >= 40 || wx.mm >= 8 : wx.rain >= 40;
+    const tC = slot && slot.temp != null ? slot.temp : wx.tmax;
+    reasons.push(wet ? 'Pioggia possibile' + atTxt + ' (' + (slot ? slot.rain : wx.rain) + '%): rulli al riparo'
+      : 'Freddo' + atTxt + (tC != null ? ' (' + Math.round(tC) + ' °C)' : '') + ', ma asciutto: rulli al caldo');
+  }
   else if (dark && sport === 'indoor') reasons.push('Alle ' + hhmm(at) + ' è già buio (tramonto ' + hhmm(sun.set) + '): rulli');
   if (dark && (sport === 'mtb' || sport === 'road')) reasons.push('Si esce col buio: luci anteriore e posteriore cariche. Se non ti va, scegli Rulli');
   else if (sun && !dark && at + dur > sun.set + 10 && (sport === 'mtb' || sport === 'road')) reasons.push('Tramonto alle ' + hhmm(sun.set) + ': per il rientro porta le luci');

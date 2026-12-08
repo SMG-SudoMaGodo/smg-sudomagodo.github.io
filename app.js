@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.56';
+const APP_V = '1.57';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -114,7 +114,7 @@ async function fetchWeather(force) {
   const sig = need.map(d => locKey(wxLoc(d))).join('|');
   const t = S.wx && S.wx.days && S.wx.days[today()];
   // si riscarica se i dati sono vecchi, se è cambiata la località o se mancano campi aggiunti in una versione nuova
-  if (!force && S.wx && S.wx.sig === sig && Date.now() - S.wx.at < 3600e3 && t && t.hd && 'pol' in t && t.hw) return false;
+  if (!force && S.wx && S.wx.sig === sig && Date.now() - S.wx.at < 3600e3 && t && t.hd && 'pol' in t && t.hw && 'm2i' in t) return false;
   const locs = []; need.forEach(d => { const L = wxLoc(d); if (!locs.some(x => locKey(x) === locKey(L))) locs.push(L); });
   const res = await Promise.all(locs.map(fetchFor));
   if (res.some(x => !x)) return false;
@@ -130,9 +130,25 @@ async function fetchFor(L) {
     '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,wind_speed_10m_max,sunrise,sunset&hourly=precipitation_probability,temperature_2m,dew_point_2m,precipitation,wind_speed_10m,wind_gusts_10m,weather_code&timezone=auto&forecast_days=3';
   try {
     const r = await fetch(u); if (!r.ok) throw 0; const j = await r.json(); const days = {};
+    // modello italiano ICON-2I (ItaliaMeteo-ARPAE, 2 km): più preciso nelle valli alpine per temperatura, cielo, pioggia in mm e vento.
+    // Non dà la probabilità di pioggia oraria: quella resta dal modello automatico. Se non risponde, si usa solo il modello automatico.
+    try {
+      const u2 = 'https://api.open-meteo.com/v1/forecast?latitude=' + L.lat + '&longitude=' + L.lon + '&models=italia_meteo_arpae_icon_2i' +
+        '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max&hourly=temperature_2m,dew_point_2m,precipitation,wind_speed_10m,wind_gusts_10m,weather_code&timezone=auto&forecast_days=3';
+      const r2 = await fetch(u2);
+      if (r2.ok) {
+        const j2 = await r2.json(); let n = 0;
+        ['hourly', 'daily'].forEach(g => { if (!j2[g] || !j[g] || !j2[g].time) return;
+          const ix = {}; j[g].time.forEach((t, i) => ix[t] = i);
+          Object.keys(j2[g]).forEach(k => { if (k === 'time' || !Array.isArray(j[g][k])) return;
+            j2[g].time.forEach((t, i) => { const v = j2[g][k][i]; if (v != null && ix[t] != null) { j[g][k][ix[t]] = v; n++; } }); });
+        });
+        if (n) j.src2i = true;
+      }
+    } catch (e) { /* resta il modello automatico */ }
     j.daily.time.forEach((d, i) => days[d] = { code: j.daily.weather_code[i], tmax: j.daily.temperature_2m_max[i], tmin: j.daily.temperature_2m_min[i],
       rain: j.daily.precipitation_probability_max[i] || 0, mm: j.daily.precipitation_sum[i] || 0, wind: j.daily.wind_speed_10m_max[i] || 0,
-      sunrise: j.daily.sunrise ? j.daily.sunrise[i] : null, sunset: j.daily.sunset ? j.daily.sunset[i] : null });
+      sunrise: j.daily.sunrise ? j.daily.sunrise[i] : null, sunset: j.daily.sunset ? j.daily.sunset[i] : null, m2i: !!j.src2i });
     // finestra di 3 ore più asciutta tra le 7 e le 19
     if (j.hourly && j.hourly.time) Object.keys(days).forEach(d => {
       const pr = [], tp = [], dp = []; j.hourly.time.forEach((h, i) => { if (h.slice(0, 10) === d) { const hh = +h.slice(11, 13); pr[hh] = j.hourly.precipitation_probability[i] || 0; if (j.hourly.temperature_2m) tp[hh] = Math.round(j.hourly.temperature_2m[i]); if (j.hourly.dew_point_2m && j.hourly.dew_point_2m[i] != null) dp[hh] = Math.round(j.hourly.dew_point_2m[i]); } });
@@ -977,9 +993,9 @@ function openWxSheet(d, inPlace) {
   const strip = '<div class="wxstrip">' + Array.from({ length: 24 - h0 }, (_, i) => h0 + i).map(h => '<div' + (band && h >= band[0] && h <= band[1] ? ' class="on"' : '') + '><small>' + h + ':00</small>' + wxIcon(w.hc[h] != null ? w.hc[h] : w.code) +
     '<b>' + (w.ht[h] != null ? w.ht[h] + '°' : '–') + '</b><small style="color:' + ((w.hp[h] || 0) >= 50 ? 'var(--hot2)' : 'var(--mut)') + '">' + (w.hp[h] || 0) + '%</small></div>').join('') + '</div>';
   const upd = new Date(S.wx.at), updTxt = (E.ymd(upd) === today() ? 'oggi' : 'il ' + upd.getDate() + '/' + (upd.getMonth() + 1)) + ' alle ' + String(upd.getHours()).padStart(2, '0') + ':' + String(upd.getMinutes()).padStart(2, '0');
-  put('<div class="guide wxs"><h2>Meteo · ' + name(d).toLowerCase() + '</h2><p class="mut wxupd" style="font-size:12.5px;margin:-2px 0 8px">' + ico('sync') + ' Aggiornato ' + updTxt + '</p>' + tabs + tiles +
+  put('<div class="guide wxs"><h2>Meteo · ' + name(d).toLowerCase() + '</h2><p class="mut wxupd" style="font-size:12.5px;margin:-2px 0 8px">' + ico('sync') + ' Aggiornato ' + updTxt + ((wxFor(d) || {}).m2i ? ' · modello ICON-2I Italia (2 km)' : ' · modello automatico Open-Meteo') + '</p>' + tabs + tiles +
     '<div class="wxro" id="wxRo">Tocca o scorri un grafico per leggere i valori ora per ora.' + (band ? ' In azzurro le ore in cui esci.' : '') + '</div>' + chT + chP + chM + chW + strip +
-    '<p class="mut" style="font-size:12.5px;margin-top:10px">Fonte: Open-Meteo, modello migliore per la località' + (w.loc ? ' (' + esc(w.loc) + (onTrip(d) ? ', trasferta' : '') + ')' : '') + '. Le zone scure sono le ore di buio. SMG riscarica il meteo quando apri l\'app, se è passata più di un\'ora.</p><button class="btn full" id="wxOk">Chiudi</button></div>', () => {
+    '<p class="mut" style="font-size:12.5px;margin-top:10px">Fonte: Open-Meteo, modello italiano ICON-2I a 2 km (probabilità di pioggia dal modello automatico), per la località' + (w.loc ? ' (' + esc(w.loc) + (onTrip(d) ? ', trasferta' : '') + ')' : '') + '. Le zone scure sono le ore di buio. SMG riscarica il meteo quando apri l\'app, se è passata più di un\'ora.</p><button class="btn full" id="wxOk">Chiudi</button></div>', () => {
       bindTabs();
       document.getElementById('wxOk').onclick = () => closeSheet();
       const svgs = ['wxT', 'wxP', 'wxM', 'wxW'].map(i => document.getElementById(i)).filter(Boolean);
@@ -1033,7 +1049,11 @@ function planLine(d) {
     if (pv && pv.dark && pv.sport === 'indoor' && !bad && !meh) plan += ' Alle ' + pv.at + ' sarà già buio: per questo è sui rulli.';
     else if (pv && pv.dark && (pv.sport === 'mtb' || pv.sport === 'road')) plan += ' Si esce col buio: carica le luci.';
     else if (bad) plan += pv && pv.sport === 'indoor' ? ' Pioggia probabile' + atTxt + ', per questo è sui rulli' + (win ? ': se preferisci uscire, la finestra più asciutta è' + win + '.' : '.') : win ? ' Pioggia probabile, ma' + win + ' dovrebbe reggere.' : ' Pioggia probabile: tieni pronti i rulli.';
-    else if (meh) plan += ' Tempo incerto' + atTxt + (w.win && w.win.v < w.rain ? ': meglio uscire tra le ' + w.win.h + ' e le ' + (w.win.h + 3) + '.' : ', tieni pronti i rulli.');
+    else if (meh) {
+      const wet = sl ? sl.rain >= 40 : w.rain >= 40, tC = sl && sl.temp != null ? sl.temp : w.tmax;
+      plan += wet ? ' Pioggia possibile' + atTxt + ' (' + (sl ? sl.rain : w.rain) + '%)' + (w.win && w.win.v < w.rain ? ': meglio uscire tra le ' + w.win.h + ' e le ' + (w.win.h + 3) + '.' : ', tieni pronti i rulli.')
+        : ' Asciutto ma freddo' + atTxt + (tC != null ? ' (' + Math.round(tC) + ' °C)' : '') + (pv && pv.sport === 'run' ? ': copriti bene, a strati, con guanti e berretto.' : pv && pv.sport === 'indoor' ? ': per questo è sui rulli.' : ': rulli o vestiti pesante.');
+    }
     else if (w.wind >= 35) plan += ' Asciutto ma ventoso: meglio la MTB nel bosco.';
     else if (!pv || pv.sport !== 'indoor') plan += ' Si preannuncia una bella giornata per uscire.';
   }
