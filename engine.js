@@ -700,6 +700,9 @@ function dayInfo(state, d, assume) {
     const rated = sorted.find(a => a.rpe || a.feel);
     // test FTP fatto: è una seduta dura anche se riscaldamento e defaticamento abbassano l'intensità media dell'attività
     if (pv && pv.status === 'done' && TEMPLATES[pv.tid] && TEMPLATES[pv.tid].test) level = Math.max(level, pv.level || 5);
+    // seduta dura prevista (livello ≥4) fatta davvero (almeno l'80% della durata): conta come dura anche se riscaldamento,
+    // recuperi e defaticamento abbassano l'intensità media (es. soglia 2×15′ in 63′ letta come livello 3 l'8/12)
+    if (pv && pv.status === 'done' && (pv.level || 0) >= 4 && (main.min || 0) >= 0.8 * (pv.dur || 0)) level = Math.max(level, pv.level);
     return { level, sport: sp, tid: pv && pv.status === 'done' ? pv.tid : null, done: true,
              run: acts.some(a => a.sport === 'run'), rpeLvl: rated ? rated.level || 2 : null,
              rpe: rated ? rated.rpe || null : null, feel: rated ? rated.feel || null : null };

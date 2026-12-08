@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.55';
+const APP_V = '1.56';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1126,7 +1126,7 @@ const aiSetKey = k => { try { k ? localStorage.setItem(AIK, k) : localStorage.re
 const coachSt = () => (S.coach = S.coach || { model: 'sonnet', auto: true, a: {}, m: {}, qa: [] });
 const coachOn = () => !!aiKey();
 const coachBusy = new Set();
-const COACH_V = 16;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
+const COACH_V = 17;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
 
 const COACH_SYS = `Sei il coach di Fabrizio dentro SMG – SudoMaGodo, la sua app personale di allenamento (bici da strada, MTB/gravel, rulli Tacx con MyWhoosh, corsa). Rispondi sempre in italiano, con tono diretto, concreto e amichevole, come un allenatore che lo conosce. Dai del tu.
 
@@ -1157,6 +1157,7 @@ Affidabilità, regole che non puoi violare:
 - Blocchi rilevati da Intervals: li individua Intervals in automatico e non sempre coincidono con la seduta prevista. Può unire due passi in un solo blocco (es. la partenza forte da 1′ dentro il blocco da 8′, che diventa di circa 9′) o spezzarne uno in due. Abbina i blocchi alla seduta prevista con il minuto di inizio di ciascuno ("dal min") e la sequenza prevista minuto per minuto. Quando un blocco ne contiene due, dillo con soggetto esplicito ("Intervals ha unito la partenza forte al blocco di soglia") e ricorda che i suoi watt medi mescolano i due passi, quindi non sono i watt della soglia. Non scrivere mai frasi con soggetto sottinteso o ambiguo ("li ha sommati"): chi legge deve capire subito chi ha fatto cosa. Se l'abbinamento non è chiaro, dillo invece di indovinare.
 - Deriva cardiaca (decoupling) di Intervals: è calcolata sull'intera attività confrontando la prima e la seconda metà, quindi ha senso solo su sforzi costanti (fondo lungo). Sulle sedute a intervalli NON citarla e non inventare spiegazioni sul perché è alta o bassa: per capire la fatica guarda la FC a parità di watt tra un blocco di lavoro e l'altro.
 - Se un dato non si può interpretare con certezza, dillo in una frase invece di proporre una spiegazione.
+- Due sedute chiave (o dure) in due giorni di fila non le propone SMG. Se nei prossimi giorni vedi una chiave il giorno dopo una seduta dura già fatta, non avallarla: segnala che sembra un errore del motore e suggerisci fondo o corsa facile al suo posto.
 - Martedì e giovedì sono i suoi giorni di riposo fissi (vedi "Settimana tipo"). Non proporre mai di allenarsi, correre o spostare sedute su un giorno di riposo: solo lui, in casi particolarmente favorevoli, può decidere di spostarli.
 
 Altre cose da sapere: è bradicardico; usa RPE da 1 a 10 in modo onesto ma con una scala sua, più bassa dello standard (il 10 non lo dà quasi mai: abituale circa 2-3 sul fondo, 3-4 sulle sedute medie, 6 al test FTP); SMG confronta ogni voto con la sua media per livello, quindi non dirgli che i suoi voti sono troppo bassi e non leggere un 3 su una seduta media come 'troppo facile'; Garmin Fenix 8, pedali Stages sulla bici da strada. Le "sensazioni" delle attività vengono da Intervals con scala 1 = ottima, 5 = pessima; quella del check-in ha scala 1 = a pezzi, 5 = al top.
