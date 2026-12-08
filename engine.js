@@ -856,7 +856,7 @@ function durRange(t, sport, dayLong, dayMax, light, level, profile) {
   let lo, hi;
   if (sport === 'run') {
     const stg = profile.runStage || 1;
-    if (stg === 1) { lo = 25; hi = 35; } else if (stg === 2) { lo = 30; hi = 45; }
+    if (stg === 1) { lo = 25; hi = 35; } else if (stg === 2) { lo = 30; hi = 40; }   // piano di ripresa: 30-40′ fino a metà dicembre (il gradino 45-50′ lo decide Fabrizio)
     else if (dayLong && level <= 2) { lo = 55; hi = 80; } else { lo = 35; hi = 55; }
   } else if (!dayLong) {
     if (light === 'red') { lo = 30; hi = 40; } else if (light === 'yellow') { lo = 40; hi = dayMax - 15; } else { lo = Math.max(45, dayMax - 20); hi = dayMax; }
