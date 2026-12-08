@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.57';
+const APP_V = '1.58';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -114,7 +114,7 @@ async function fetchWeather(force) {
   const sig = need.map(d => locKey(wxLoc(d))).join('|');
   const t = S.wx && S.wx.days && S.wx.days[today()];
   // si riscarica se i dati sono vecchi, se è cambiata la località o se mancano campi aggiunti in una versione nuova
-  if (!force && S.wx && S.wx.sig === sig && Date.now() - S.wx.at < 3600e3 && t && t.hd && 'pol' in t && t.hw && 'm2i' in t) return false;
+  if (!force && S.wx && S.wx.sig === sig && Date.now() - S.wx.at < 3600e3 && t && t.hd && 'pol' in t && t.hw && 'mix' in t) return false;
   const locs = []; need.forEach(d => { const L = wxLoc(d); if (!locs.some(x => locKey(x) === locKey(L))) locs.push(L); });
   const res = await Promise.all(locs.map(fetchFor));
   if (res.some(x => !x)) return false;
@@ -125,30 +125,75 @@ async function fetchWeather(force) {
   }));
   S.wx = { at: Date.now(), days, sig }; save(); return true;
 }
+// modelli gratuiti ad alta risoluzione per il mix (Open-Meteo). Chi non copre il punto o non risponde viene ignorato.
+const WX_MODELS = [
+  { id: 'italia_meteo_arpae_icon_2i', name: 'ICON-2I Italia (2 km)' },
+  { id: 'meteoswiss_icon_ch1', name: 'MeteoSwiss ICON-CH1 (1 km)' },
+  { id: 'meteoswiss_icon_ch2', name: 'MeteoSwiss ICON-CH2 (2 km)' },
+  { id: 'dwd_icon_d2', name: 'DWD ICON-D2 (2 km)' },
+  { id: 'ecmwf_ifs', name: 'ECMWF IFS (9 km)' }
+];
+const median = a => { const v = a.filter(x => x != null && isFinite(x)).sort((x, y) => x - y); if (!v.length) return null; const m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
+// codice meteo dalla nuvolosità (quando non piove e non c'è nebbia)
+const cloudCode = c => c == null ? null : c <= 10 ? 0 : c <= 35 ? 1 : c <= 70 ? 2 : 3;
+function wxMix(j, list) {
+  const H = j.hourly; if (!H || !H.time) return;
+  const ok = list.filter(x => x && x.hourly && x.hourly.time && x.hourly.temperature_2m && x.hourly.temperature_2m.some(v => v != null));
+  if (!ok.length) return;
+  const idx = ok.map(x => { const o = {}; x.hourly.time.forEach((t, i) => o[t] = i); return o; });
+  const val = (k, t) => ok.map((x, n) => { const i = idx[n][t]; return i == null || !x.hourly[k] ? null : x.hourly[k][i]; });
+  H.time.forEach((t, i) => {
+    // membri: i modelli ad alta risoluzione più il modello automatico
+    const base = {}; ['temperature_2m', 'dew_point_2m', 'precipitation', 'wind_speed_10m', 'wind_gusts_10m', 'cloud_cover', 'weather_code'].forEach(k => base[k] = H[k] ? H[k][i] : null);
+    const col = k => val(k, t).concat([base[k]]);   // valori originali del modello automatico, prima di sovrascriverli
+    ['temperature_2m', 'dew_point_2m', 'precipitation', 'wind_speed_10m', 'wind_gusts_10m', 'cloud_cover'].forEach(k => {
+      if (!H[k]) H[k] = H.time.map(() => null); const m = median(col(k)); if (m != null) H[k][i] = Math.round(m * 10) / 10; });
+    const codes = col('weather_code').filter(c => c != null);
+    if (!codes.length) return;
+    const wet = codes.filter(c => c >= 51), fog = codes.filter(c => c === 45 || c === 48);
+    if (wet.length * 2 > codes.length) {                 // la maggioranza dà precipitazioni: il codice più frequente tra quelli
+      const f = {}; wet.forEach(c => f[c] = (f[c] || 0) + 1); H.weather_code[i] = +Object.keys(f).sort((a, b) => f[b] - f[a] || b - a)[0];
+    } else if (fog.length * 2 > codes.length) H.weather_code[i] = 45;
+    else { const cc = cloudCode(H.cloud_cover[i]); if (cc != null) H.weather_code[i] = cc; }
+    // probabilità di pioggia: media tra il modello automatico e la quota di modelli con almeno 0,2 mm
+    // ogni modello ad alta risoluzione vota sì/no (almeno 0,2 mm), il modello automatico vota con la sua probabilità
+    const mmHi = val('precipitation', t).filter(v => v != null);
+    if (mmHi.length && H.precipitation_probability) {
+      H.precipitation_probability[i] = Math.round(100 * (mmHi.filter(v => v >= 0.2).length + (H.precipitation_probability[i] || 0) / 100) / (mmHi.length + 1));
+    }
+  });
+  // giornalieri ricalcolati dalle ore combinate
+  const D = j.daily; D.time.forEach((d, n) => {
+    const hs = []; H.time.forEach((t, i) => { if (t.slice(0, 10) === d) hs.push(i); }); if (!hs.length) return;
+    const pick = k => hs.map(i => H[k][i]).filter(v => v != null);
+    const tp = pick('temperature_2m'); if (tp.length) { D.temperature_2m_max[n] = Math.max(...tp); D.temperature_2m_min[n] = Math.min(...tp); }
+    D.precipitation_sum[n] = Math.round(pick('precipitation').reduce((x, y) => x + y, 0) * 10) / 10;
+    const ws = pick('wind_speed_10m'); if (ws.length) D.wind_speed_10m_max[n] = Math.max(...ws);
+    D.precipitation_probability_max[n] = Math.max(0, ...pick('precipitation_probability'));
+    // tempo del giorno: ore 8-17; se piove in almeno 2 ore, il codice di pioggia più frequente, se no la nuvolosità mediana
+    const day = hs.filter(i => { const h = +H.time[i].slice(11, 13); return h >= 8 && h <= 17; });
+    const wetH = day.map(i => H.weather_code[i]).filter(c => c >= 51);
+    if (wetH.length >= 2) { const f = {}; wetH.forEach(c => f[c] = (f[c] || 0) + 1); D.weather_code[n] = +Object.keys(f).sort((a, b) => f[b] - f[a] || b - a)[0]; }
+    else if (day.filter(i => H.weather_code[i] === 45).length >= 5) D.weather_code[n] = 45;
+    else { const cc = cloudCode(median(day.map(i => H.cloud_cover[i]))); if (cc != null) D.weather_code[n] = cc; }
+  });
+  j.mix = ok.map(x => x._m);
+}
 async function fetchFor(L) {
   const u = 'https://api.open-meteo.com/v1/forecast?latitude=' + L.lat + '&longitude=' + L.lon +
-    '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,wind_speed_10m_max,sunrise,sunset&hourly=precipitation_probability,temperature_2m,dew_point_2m,precipitation,wind_speed_10m,wind_gusts_10m,weather_code&timezone=auto&forecast_days=3';
+    '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,wind_speed_10m_max,sunrise,sunset&hourly=precipitation_probability,temperature_2m,dew_point_2m,precipitation,wind_speed_10m,wind_gusts_10m,weather_code,cloud_cover&timezone=auto&forecast_days=3';
   try {
     const r = await fetch(u); if (!r.ok) throw 0; const j = await r.json(); const days = {};
-    // modello italiano ICON-2I (ItaliaMeteo-ARPAE, 2 km): più preciso nelle valli alpine per temperatura, cielo, pioggia in mm e vento.
-    // Non dà la probabilità di pioggia oraria: quella resta dal modello automatico. Se non risponde, si usa solo il modello automatico.
-    try {
-      const u2 = 'https://api.open-meteo.com/v1/forecast?latitude=' + L.lat + '&longitude=' + L.lon + '&models=italia_meteo_arpae_icon_2i' +
-        '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max&hourly=temperature_2m,dew_point_2m,precipitation,wind_speed_10m,wind_gusts_10m,weather_code&timezone=auto&forecast_days=3';
-      const r2 = await fetch(u2);
-      if (r2.ok) {
-        const j2 = await r2.json(); let n = 0;
-        ['hourly', 'daily'].forEach(g => { if (!j2[g] || !j[g] || !j2[g].time) return;
-          const ix = {}; j[g].time.forEach((t, i) => ix[t] = i);
-          Object.keys(j2[g]).forEach(k => { if (k === 'time' || !Array.isArray(j[g][k])) return;
-            j2[g].time.forEach((t, i) => { const v = j2[g][k][i]; if (v != null && ix[t] != null) { j[g][k][ix[t]] = v; n++; } }); });
-        });
-        if (n) j.src2i = true;
-      }
-    } catch (e) { /* resta il modello automatico */ }
+    // Mix di modelli: oltre al modello automatico di Open-Meteo, i modelli ad alta risoluzione gratuiti che coprono la zona.
+    // Una richiesta per modello (se un modello non risponde o non copre il punto, dà valori vuoti e non conta).
+    // Per ogni ora: mediana di temperatura, rugiada, pioggia in mm, vento, raffiche e nuvolosità; tempo (pioggia/neve/nebbia/cielo)
+    // dalla maggioranza; probabilità di pioggia = voto dei modelli (pioggia sì/no) insieme alla probabilità del modello automatico.
+    try { wxMix(j, await Promise.all(WX_MODELS.map(m => fetch('https://api.open-meteo.com/v1/forecast?latitude=' + L.lat + '&longitude=' + L.lon + '&models=' + m.id +
+      '&hourly=temperature_2m,dew_point_2m,precipitation,wind_speed_10m,wind_gusts_10m,weather_code,cloud_cover&timezone=auto&forecast_days=3')
+      .then(r => r.ok ? r.json() : null).then(x => x && Object.assign(x, { _m: m.name })).catch(() => null)))); } catch (e) { /* resta il modello automatico */ }
     j.daily.time.forEach((d, i) => days[d] = { code: j.daily.weather_code[i], tmax: j.daily.temperature_2m_max[i], tmin: j.daily.temperature_2m_min[i],
       rain: j.daily.precipitation_probability_max[i] || 0, mm: j.daily.precipitation_sum[i] || 0, wind: j.daily.wind_speed_10m_max[i] || 0,
-      sunrise: j.daily.sunrise ? j.daily.sunrise[i] : null, sunset: j.daily.sunset ? j.daily.sunset[i] : null, m2i: !!j.src2i });
+      sunrise: j.daily.sunrise ? j.daily.sunrise[i] : null, sunset: j.daily.sunset ? j.daily.sunset[i] : null, mix: j.mix || [] });
     // finestra di 3 ore più asciutta tra le 7 e le 19
     if (j.hourly && j.hourly.time) Object.keys(days).forEach(d => {
       const pr = [], tp = [], dp = []; j.hourly.time.forEach((h, i) => { if (h.slice(0, 10) === d) { const hh = +h.slice(11, 13); pr[hh] = j.hourly.precipitation_probability[i] || 0; if (j.hourly.temperature_2m) tp[hh] = Math.round(j.hourly.temperature_2m[i]); if (j.hourly.dew_point_2m && j.hourly.dew_point_2m[i] != null) dp[hh] = Math.round(j.hourly.dew_point_2m[i]); } });
@@ -993,9 +1038,9 @@ function openWxSheet(d, inPlace) {
   const strip = '<div class="wxstrip">' + Array.from({ length: 24 - h0 }, (_, i) => h0 + i).map(h => '<div' + (band && h >= band[0] && h <= band[1] ? ' class="on"' : '') + '><small>' + h + ':00</small>' + wxIcon(w.hc[h] != null ? w.hc[h] : w.code) +
     '<b>' + (w.ht[h] != null ? w.ht[h] + '°' : '–') + '</b><small style="color:' + ((w.hp[h] || 0) >= 50 ? 'var(--hot2)' : 'var(--mut)') + '">' + (w.hp[h] || 0) + '%</small></div>').join('') + '</div>';
   const upd = new Date(S.wx.at), updTxt = (E.ymd(upd) === today() ? 'oggi' : 'il ' + upd.getDate() + '/' + (upd.getMonth() + 1)) + ' alle ' + String(upd.getHours()).padStart(2, '0') + ':' + String(upd.getMinutes()).padStart(2, '0');
-  put('<div class="guide wxs"><h2>Meteo · ' + name(d).toLowerCase() + '</h2><p class="mut wxupd" style="font-size:12.5px;margin:-2px 0 8px">' + ico('sync') + ' Aggiornato ' + updTxt + ((wxFor(d) || {}).m2i ? ' · modello ICON-2I Italia (2 km)' : ' · modello automatico Open-Meteo') + '</p>' + tabs + tiles +
+  put('<div class="guide wxs"><h2>Meteo · ' + name(d).toLowerCase() + '</h2><p class="mut wxupd" style="font-size:12.5px;margin:-2px 0 8px">' + ico('sync') + ' Aggiornato ' + updTxt + (((wxFor(d) || {}).mix || []).length ? ' · mix di ' + (wxFor(d).mix.length + 1) + ' modelli' : ' · modello automatico Open-Meteo') + '</p>' + tabs + tiles +
     '<div class="wxro" id="wxRo">Tocca o scorri un grafico per leggere i valori ora per ora.' + (band ? ' In azzurro le ore in cui esci.' : '') + '</div>' + chT + chP + chM + chW + strip +
-    '<p class="mut" style="font-size:12.5px;margin-top:10px">Fonte: Open-Meteo, modello italiano ICON-2I a 2 km (probabilità di pioggia dal modello automatico), per la località' + (w.loc ? ' (' + esc(w.loc) + (onTrip(d) ? ', trasferta' : '') + ')' : '') + '. Le zone scure sono le ore di buio. SMG riscarica il meteo quando apri l\'app, se è passata più di un\'ora.</p><button class="btn full" id="wxOk">Chiudi</button></div>', () => {
+    '<p class="mut" style="font-size:12.5px;margin-top:10px">Fonte: Open-Meteo, ' + ((w.mix || []).length ? 'mix di ' + (w.mix.length + 1) + ' modelli (' + esc(w.mix.join(', ')) + ' e automatico)' : 'modello automatico') + ', per la località' + (w.loc ? ' (' + esc(w.loc) + (onTrip(d) ? ', trasferta' : '') + ')' : '') + '. Le zone scure sono le ore di buio. SMG riscarica il meteo quando apri l\'app, se è passata più di un\'ora.</p><button class="btn full" id="wxOk">Chiudi</button></div>', () => {
       bindTabs();
       document.getElementById('wxOk').onclick = () => closeSheet();
       const svgs = ['wxT', 'wxP', 'wxM', 'wxW'].map(i => document.getElementById(i)).filter(Boolean);
