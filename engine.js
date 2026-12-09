@@ -943,7 +943,7 @@ function propose(state, date, opts) {
   const fb = ctx.fb;
   const reasons = [];
 
-  if (rd) reasons.push(light === 'green' ? 'Semaforo verde: via libera' : light === 'yellow' ? 'Semaforo arancione: oggi si va di qualità leggera' : 'Semaforo rosso: oggi solo recupero');
+  if (rd) reasons.push(light === 'green' ? 'Semaforo verde: via libera' : light === 'yellow' ? (rd.score >= 60 ? 'Semaforo arancione: niente qualità dura, al massimo un lavoro medio' : 'Semaforo arancione: oggi solo fondo') : 'Semaforo rosso: oggi solo recupero');
   else reasons.push('Proposta provvisoria: fai il check-in per confermarla');
 
   if (light === 'red' && rd && rd.score < 35 && !opts.forceSport && !opts.extra) {
@@ -1134,7 +1134,9 @@ function propose(state, date, opts) {
   const cPool = [].concat(
     tpl.challengeKey ? CHALLENGES[tpl.challengeKey] : [],
     sport === 'indoor' ? CHALLENGES.indoor : sport === 'run' ? CHALLENGES.run : CHALLENGES.out,
-    level <= 3 ? CHALLENGES.any : []);
+    level <= 3 ? CHALLENGES.any.filter(c =>
+      !(/Borraccia/.test(c) && (dur < 75 || sport === 'run')) &&   // la borraccia entro la prima ora ha senso solo nelle uscite lunghe in bici
+      !(/rpm/.test(c) && sport === 'run')) : []);                  // la cadenza in rpm è della bici
   const challenge = !tpl.test && cPool.length && r() < 0.8 ? cPool[Math.floor(r() * cPool.length)] : null;
 
   // extra forza/mobilità nei giorni facili
