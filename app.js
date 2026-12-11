@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.64';
+const APP_V = '1.65';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -849,13 +849,12 @@ function cmpCandidates(id) {
   if (a.sport !== 'indoor' && a.km > 1) {
     const prev = [];
     days.forEach(x => (S.activities[x] || []).forEach(b => {
-      if (prev.length >= 4 || b.sport !== a.sport || !b.id || !(b.km > 1)) return;
+      if (prev.length >= 10 || b.sport !== a.sport || !b.id || !(b.km > 1)) return;
       if (Math.abs(b.km - a.km) / a.km > 0.08) return;                                            // distanza entro l'8%
       if (a.up != null && b.up != null && Math.abs(b.up - a.up) > Math.max(40, 0.2 * a.up)) return; // dislivello entro il 20% (almeno 40 m)
-      if (a.ll && b.ll && kmDist(a.ll, b.ll) > 1.5) return;                                       // partenza entro 1,5 km, se il dato c'è
       prev.push({ d: x, a: b });
     }));
-    if (prev.length) return { kind: 'percorso', label: 'Stesso percorso' + (a.ll ? '' : ' (riconosciuto da distanza e dislivello)') + ': ' + n1(a.km) + ' km, ' + (a.up != null ? a.up + ' m' : '') , me, prev };
+    if (prev.length) return { kind: 'percorso', label: 'Stesso percorso', me, prev };
   }
   return { kind: null, me, prev: [] };
 }
@@ -871,36 +870,41 @@ async function cmpDetail(id) {
   return cmpCache[id] = { t: x.moving_time || x.elapsed_time, spd: x.average_speed, w: x.icu_average_watts || x.average_watts, hr: x.average_heartrate, rpe,
     wW: T ? avg('average_watts') : null, wHr: T ? avg('average_heartrate') : null, wMin: T / 60, wN: w.length };
 }
-// punto di partenza dalla traccia GPS (l'elenco delle attività di Intervals non lo contiene): primo punto valido dello stream latlng
-const startCache = {};
-async function actStart(id) {
-  if (id in startCache) return startCache[id];
-  let p = null;
+// traccia GPS ridotta (al massimo 150 punti) dallo stream latlng di Intervals; null se non c'è
+const trackCache = {};
+async function actTrack(id) {
+  if (id in trackCache) return trackCache[id];
+  let pts = [];
   try {
     const st = await icuAct(encodeURIComponent(id) + '/streams.json?types=latlng');
     const s0 = (st || []).find(x => x.type === 'latlng');
-    if (s0 && Array.isArray(s0.data)) {
-      for (let i = 0; i < s0.data.length && !p; i++) {
-        const v = s0.data[i], w = Array.isArray(s0.data2) ? s0.data2[i] : null;
-        if (Array.isArray(v) && v.length === 2 && v[0] && v[1]) p = [+v[0], +v[1]];          // [lat, lng] per punto
-        else if (v != null && w != null && +v && +w) p = [+v, +w];                            // latitudini in data, longitudini in data2
-      }
-    }
+    if (s0 && Array.isArray(s0.data)) s0.data.forEach((v, i) => {
+      const w = Array.isArray(s0.data2) ? s0.data2[i] : null;
+      if (Array.isArray(v) && v.length === 2 && v[0] && v[1]) pts.push([+v[0], +v[1]]);   // [lat, lng] per punto
+      else if (v != null && w != null && +v && +w) pts.push([+v, +w]);                     // latitudini in data, longitudini in data2
+    });
   } catch (e) { /* traccia non disponibile */ }
-  return startCache[id] = p;
+  if (pts.length > 150) { const k = pts.length / 150; pts = Array.from({ length: 150 }, (_, i) => pts[Math.floor(i * k)]); }
+  return trackCache[id] = pts.length >= 10 ? pts : null;
+}
+// quota dei punti di A che passano a meno di 150 m dalla traccia B
+function trackCover(A, B) {
+  const c = Math.cos(A[0][0] * Math.PI / 180), lim = 0.15 * 0.15;
+  let ok = 0;
+  A.forEach(p => { for (const q of B) { const dy = (p[0] - q[0]) * 110.57, dx = (p[1] - q[1]) * 111.32 * c; if (dx * dx + dy * dy <= lim) { ok++; break; } } });
+  return ok / A.length;
 }
 async function compareData(id) {
   const c = cmpCandidates(id); if (!c || !c.kind) return c;
-  // stesso percorso: se c'è la traccia GPS, si scartano le uscite partite a più di 1,5 km da questa
+  // stesso percorso: distanza e dislivello non bastano (giri diversi da casa possono avere numeri simili), quindi si confrontano le tracce GPS:
+  // almeno l'80% di ciascuna traccia deve passare a meno di 150 m dall'altra. Senza traccia non si dichiara lo stesso percorso.
   if (c.kind === 'percorso') {
-    const p0 = await actStart(c.me.a.id);
-    if (p0) {
-      const keep = [];
-      for (const r of c.prev) { const q = await actStart(r.a.id); if (!q || kmDist(p0, q) <= 1.5) keep.push(Object.assign(r, { gps: !!q })); }
-      c.prev = keep; c.gps = keep.some(r => r.gps);
-      if (!keep.length) return { kind: null, me: c.me, prev: [] };
-      c.label = 'Stesso percorso' + (c.gps ? ' (distanza, dislivello e partenza)' : ' (riconosciuto da distanza e dislivello)') + ': ' + n1(c.me.a.km) + ' km, ' + (c.me.a.up != null ? c.me.a.up + ' m' : '');
-    }
+    const T0 = await actTrack(c.me.a.id);
+    if (!T0) return { kind: null, me: c.me, prev: [], noGps: true };
+    const keep = [];
+    for (const r of c.prev) { const T = await actTrack(r.a.id); if (T && trackCover(T0, T) >= 0.8 && trackCover(T, T0) >= 0.8) keep.push(r); }
+    if (!keep.length) return { kind: null, me: c.me, prev: [] };
+    c.prev = keep.slice(0, 4); c.label = 'Stesso percorso (tracce GPS sovrapposte): ' + n1(c.me.a.km) + ' km, ' + (c.me.a.up != null ? c.me.a.up + ' m' : '');
   }
   const rows = [];
   for (const r of [c.me].concat(c.prev)) { try { rows.push(Object.assign({ d: r.d, me: r === c.me }, await cmpDetail(r.a.id))); } catch (e) { rows.push({ d: r.d, me: r === c.me, err: e.status || 'rete' }); } }
@@ -909,7 +913,7 @@ async function compareData(id) {
 const r2 = v => v == null || !isFinite(v) ? '—' : v.toFixed(2).replace('.', ',');
 const rr = v => v == null || !isFinite(v) || !v ? '—' : Math.round(v) + '';
 function compareHTML(c) {
-  if (!c || !c.kind) return '<div class="cmp"><div class="sh"><b>Confronto con le volte precedenti</b></div><p>Nessuna seduta uguale o percorso simile negli ultimi 42 giorni.</p></div>';
+  if (!c || !c.kind) return '<div class="cmp"><div class="sh"><b>Confronto con le volte precedenti</b></div><p>' + (c && c.noGps ? 'Senza traccia GPS non posso riconoscere il percorso.' : 'Nessuna seduta uguale né uscita sullo stesso percorso negli ultimi 42 giorni.') + '</p></div>';
   const run = c.me.a.sport === 'run' || c.me.a.sport === 'walk', sed = c.kind === 'seduta';
   const head = sed ? ['Data', 'W lavoro', 'FC lavoro', 'W/battito', 'RPE'] : ['Data', 'Tempo', run ? 'Passo' : 'km/h', 'W', 'FC', 'W/battito', 'RPE'];
   const row = x => x.err ? '<tr' + (x.me ? ' class="me"' : '') + '><td>' + shortDate(x.d) + '</td><td colspan="' + (head.length - 1) + '">non leggibile (' + x.err + ')</td></tr>' :
@@ -1301,7 +1305,7 @@ const aiSetKey = k => { try { k ? localStorage.setItem(AIK, k) : localStorage.re
 const coachSt = () => (S.coach = S.coach || { model: 'sonnet', auto: true, a: {}, m: {}, qa: [] });
 const coachOn = () => !!aiKey();
 const coachBusy = new Set();
-const COACH_V = 20;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
+const COACH_V = 21;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
 
 const COACH_SYS = `Sei il coach di Fabrizio dentro SMG – SudoMaGodo, la sua app personale di allenamento (bici da strada, MTB/gravel, rulli Tacx con MyWhoosh, corsa). Rispondi sempre in italiano, con tono diretto, concreto e amichevole, come un allenatore che lo conosce. Dai del tu.
 
@@ -2058,7 +2062,7 @@ const GUIDE = [
     <li><b>Buio</b>: se all'ora in cui esci è già buio, la bici da strada non viene proposta e di solito si va sui rulli. La MTB con le luci arriva ogni tanto, solo con tempo asciutto, poco vento e almeno 5 gradi; puoi sempre sceglierla tu dal chip Sport. Se parti col sole ma rientri dopo il tramonto, te lo ricorda: porta le luci.</li></ul>`],
   ['cal', 'Diario e grafico', `<ul><li>Settimana per settimana: sedute, tempo, carico, sedute dure. Quando da Intervals arriva l'attività vera, il diario mostra quella (nome, sport, durata, livello) con accanto la proposta di SMG. Tocca un giorno passato per vedere cosa hai fatto e la seduta proposta, o per segnarla.</li>
     <li><b>Dettaglio dell'attività</b>: tocca un'attività (in Oggi o nel giorno del diario) per vedere tutte le statistiche registrate: tempo, distanza, dislivello, velocità (per corsa e camminata il passo al km), potenza media e normalizzata, intensità, carico, FC media e massima, cadenza (a piedi in passi al minuto), calorie, efficienza, deriva cardiaca, sforzo percepito; per la corsa anche il <b>passo corretto per la pendenza (GAP)</b>, cioè il passo equivalente in piano, e il tempo nelle zone di passo; poi i grafici di passo (a piedi), potenza, FC, altitudine e cadenza e il tempo nelle zone. I dati arrivano da Intervals.icu al momento, quindi serve la connessione; in fondo c'è il collegamento per aprirla su Intervals.</li>
-    <li><b>Confronto con le volte precedenti</b>: in fondo al dettaglio di un'attività SMG la mette a confronto con le ultime volte (al massimo 4, negli ultimi 42 giorni). Se era una seduta di SMG (non "Decido io"), cerca la <b>stessa seduta</b> e confronta i blocchi di lavoro: watt, FC e <b>watt per battito</b> (più è alto, meno ti costa la stessa potenza), più l'RPE. Se invece era un'uscita all'aperto o una corsa, cerca lo <b>stesso percorso</b>: stesso sport, distanza entro l'8%, dislivello simile e, quando c'è il dato, partenza entro 1,5 km. Confronta tempo, velocità o passo, watt, FC, watt per battito e RPE. All'aperto vento, freddo e soste pesano: conta la tendenza su più uscite, non la singola. Nella corsa i watt sono quelli stimati dal Fenix, da confrontare solo tra corse come quelle. Anche il coach riceve il confronto e lo usa nei commenti.</li>
+    <li><b>Confronto con le volte precedenti</b>: in fondo al dettaglio di un'attività SMG la mette a confronto con le ultime volte (al massimo 4, negli ultimi 42 giorni). Se era una seduta di SMG (non "Decido io"), cerca la <b>stessa seduta</b> e confronta i blocchi di lavoro: watt, FC e <b>watt per battito</b> (più è alto, meno ti costa la stessa potenza), più l'RPE. Se invece era un'uscita all'aperto o una corsa, cerca lo <b>stesso percorso</b>: stesso sport, distanza entro l'8%, dislivello simile e soprattutto <b>tracce GPS sovrapposte</b> (almeno l'80% di ciascuna a meno di 150 m dall'altra), così due giri diversi partiti da casa con numeri simili non vengono confusi. Senza traccia GPS il percorso non viene confrontato. Confronta tempo, velocità o passo, watt, FC, watt per battito e RPE. All'aperto vento, freddo e soste pesano: conta la tendenza su più uscite, non la singola. Nella corsa i watt sono quelli stimati dal Fenix, da confrontare solo tra corse come quelle. Anche il coach riceve il confronto e lo usa nei commenti.</li>
     <li><b>Andamento della forma</b>: fitness (azzurro) e fatica (rosa) delle ultime 8 settimane. Se la fitness sale, stai migliorando. Tocca il grafico per i valori del giorno.</li></ul>`],
   ['link', 'Intervals, Garmin, MyWhoosh', `<ul><li><b>SMG → Intervals → Garmin Connect → Fenix ed Edge</b>; e <b>Intervals → MyWhoosh</b> per le sedute indoor.</li>
     <li>Da Garmin a Intervals arrivano attività, sonno, HRV, FC a riposo e peso. FTP e soglie no.</li>
