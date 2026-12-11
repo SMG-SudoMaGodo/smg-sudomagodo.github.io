@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.61';
+const APP_V = '1.62';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -332,9 +332,12 @@ async function icuSync(quiet) {
         if (score(cand) <= score(dup)) return;   // si tiene la registrazione più completa
         list.splice(list.indexOf(dup), 1);
       }
-      list.push({ id: a.id != null ? String(a.id) : null, t0, watts: !!(a.icu_average_watts || a.average_watts), hr: !!a.average_heartrate, sport: E.activitySport(a.type), level: E.activityLevel(a, S.profile), name: a.name || a.type,
+      list.push(Object.assign({ id: a.id != null ? String(a.id) : null, t0, watts: !!(a.icu_average_watts || a.average_watts), hr: !!a.average_heartrate, sport: E.activitySport(a.type), level: E.activityLevel(a, S.profile), name: a.name || a.type,
         min: Math.round((a.moving_time || a.elapsed_time || 0) / 60), load: a.icu_training_load || 0,
-        rpe: rpe >= 1 && rpe <= 10 ? rpe : null, feel: feel >= 1 && feel <= 5 ? feel : null });
+        rpe: rpe >= 1 && rpe <= 10 ? rpe : null, feel: feel >= 1 && feel <= 5 ? feel : null },
+        // corsa: watt del Fenix, FC media (fascia HRM 600), km e dislivello, per confrontare watt e FC nel tempo (dicembre 2026)
+        E.activitySport(a.type) === 'run' ? { wAvg: Math.round(a.icu_average_watts || a.average_watts || 0) || null, hrAvg: Math.round(a.average_heartrate || 0) || null,
+          km: a.distance ? Math.round(a.distance / 10) / 100 : null, up: a.total_elevation_gain != null ? Math.round(a.total_elevation_gain) : null } : {}));
     });
     for (let d = E.addDays(t, -42); d <= t; d = E.addDays(d, 1)) { if (byDay[d]) S.activities[d] = byDay[d]; else delete S.activities[d]; }
     // storico: le sedute SMG inviate restano nel calendario di Intervals, così il diario si ricostruisce anche dopo un cambio di telefono
