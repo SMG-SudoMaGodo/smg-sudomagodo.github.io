@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.59';
+const APP_V = '1.60';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1191,7 +1191,7 @@ const aiSetKey = k => { try { k ? localStorage.setItem(AIK, k) : localStorage.re
 const coachSt = () => (S.coach = S.coach || { model: 'sonnet', auto: true, a: {}, m: {}, qa: [] });
 const coachOn = () => !!aiKey();
 const coachBusy = new Set();
-const COACH_V = 17;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
+const COACH_V = 18;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
 
 const COACH_SYS = `Sei il coach di Fabrizio dentro SMG – SudoMaGodo, la sua app personale di allenamento (bici da strada, MTB/gravel, rulli Tacx con MyWhoosh, corsa). Rispondi sempre in italiano, con tono diretto, concreto e amichevole, come un allenatore che lo conosce. Dai del tu.
 
@@ -1222,6 +1222,7 @@ Affidabilità, regole che non puoi violare:
 - Blocchi rilevati da Intervals: li individua Intervals in automatico e non sempre coincidono con la seduta prevista. Può unire due passi in un solo blocco (es. la partenza forte da 1′ dentro il blocco da 8′, che diventa di circa 9′) o spezzarne uno in due. Abbina i blocchi alla seduta prevista con il minuto di inizio di ciascuno ("dal min") e la sequenza prevista minuto per minuto. Quando un blocco ne contiene due, dillo con soggetto esplicito ("Intervals ha unito la partenza forte al blocco di soglia") e ricorda che i suoi watt medi mescolano i due passi, quindi non sono i watt della soglia. Non scrivere mai frasi con soggetto sottinteso o ambiguo ("li ha sommati"): chi legge deve capire subito chi ha fatto cosa. Se l'abbinamento non è chiaro, dillo invece di indovinare.
 - Deriva cardiaca (decoupling) di Intervals: è calcolata sull'intera attività confrontando la prima e la seconda metà, quindi ha senso solo su sforzi costanti (fondo lungo). Sulle sedute a intervalli NON citarla e non inventare spiegazioni sul perché è alta o bassa: per capire la fatica guarda la FC a parità di watt tra un blocco di lavoro e l'altro.
 - Se un dato non si può interpretare con certezza, dillo in una frase invece di proporre una spiegazione.
+- Nella fase 2 della corsa si corre facile: se la FC di una corsa va oltre il tetto del fondo (circa 89% della soglia di corsa) per più di qualche minuto, dillo con i numeri, senza drammi, anche quando la corsa l'ha scelta lui con "Decido io".
 - Due sedute chiave (o dure) in due giorni di fila non le propone SMG. Se nei prossimi giorni vedi una chiave il giorno dopo una seduta dura già fatta, non avallarla: segnala che sembra un errore del motore e suggerisci fondo o corsa facile al suo posto.
 - Martedì e giovedì sono i suoi giorni di riposo fissi (vedi "Settimana tipo"). Non proporre mai di allenarsi, correre o spostare sedute su un giorno di riposo: solo lui, in casi particolarmente favorevoli, può decidere di spostarli.
 
@@ -1245,7 +1246,7 @@ function coachCtx(d) {
     const x = E.addDays(d, -k), c = S.checkins[x] || {}, pl = S.plans[x], ac = (S.activities[x] || []).filter(a => a.min >= 10);
     const ci = [c.feel ? 'come sta ' + c.feel + '/5' : '', c.hrv != null ? 'HRV ' + c.hrv : '', c.rhr != null ? 'FC riposo ' + c.rhr : '', c.sleep != null ? 'sonno ' + c.sleep : '',
       c.pain ? 'DOLORE o acciacco segnalato' : '', c.ill ? (c.ill === 'body' ? 'febbre/malessere' : 'raffreddore/gola') : '', c.eve ? (c.eve === 'party' ? 'IERI SERA GOLIARDICA (alcol, poco sonno)' : 'ieri sera a letto tardi') : '', c.note ? 'nota: "' + c.note + '"' : ''].filter(Boolean).join(', ');
-    const pr = pl && !pl.rest && pl.tid && E.TEMPLATES[pl.tid] ? (pl.freeName || E.TEMPLATES[pl.tid].name) + ' (' + E.SPORTS[pl.sport].name + ', ' + pl.dur + '′, ' + E.LEVELS[pl.level] + (E.isKey(pl) ? ', chiave' : '') + ', ' + ({ done: 'fatta', skipped: 'saltata', planned: 'da fare' }[pl.status] || pl.status) + ')' : pl && pl.rest ? 'riposo' : '';
+    const pr = pl && !pl.rest && pl.tid && E.TEMPLATES[pl.tid] ? coachPlanTxt(pl) + ' (' + ({ done: 'fatta', skipped: 'saltata', planned: 'da fare' }[pl.status] || pl.status) + ')' : pl && pl.rest ? 'riposo' : '';
     const at = ac.map(a => (E.SPORTS[a.sport] ? E.SPORTS[a.sport].name : a.sport) + ' "' + (a.name || '') + '" ' + a.min + '′, carico ' + Math.round(a.load || 0) + ', ' + (E.LEVELS[a.level] || '') + (a.rpe ? ', RPE ' + a.rpe : '') + (a.feel ? ', sensazione ' + a.feel + '/5' : '')).join(' + ');
     if (ci || pr || at) L.push(x + ' | ' + (ci || '-') + ' | ' + (pr || '-') + ' | ' + (at || '-'));
   }
@@ -1394,9 +1395,18 @@ async function coachActDetail(acts, pl) {
   }
   return out.join('\n\n');
 }
+// descrizione di una seduta per il coach: se l'ha scelta Fabrizio con "Decido io", lo dice e riporta la proposta originale di SMG
+function coachPlanTxt(pl) {
+  if (!pl || pl.rest || !pl.tid || !E.TEMPLATES[pl.tid]) return null;
+  const one = x => (x.freeName || E.TEMPLATES[x.tid].name) + ', ' + E.SPORTS[x.sport].name + ', ' + x.dur + ' minuti, ' + E.LEVELS[x.level];
+  if (!pl.free) return one(pl) + (E.isKey(pl) ? ', seduta chiave' : '');
+  const o = pl.orig && !pl.orig.rest && pl.orig.tid && E.TEMPLATES[pl.orig.tid] ? pl.orig : null;
+  return 'scelta da Fabrizio con "Decido io" (' + one(pl) + ', sensazione ' + ((FEEL.find(f => f[0] === pl.freeFeel) || [0, 0, pl.freeFeel || '-'])[2].toLowerCase()) + ')' +
+    (o ? '; SMG aveva proposto: ' + one(o) + (E.isKey(o) ? ', seduta chiave' : '') : '');
+}
 function coachToday(d) {
   const p = S.plans[d]; if (!p || p.rest || !p.tid || !E.TEMPLATES[p.tid]) return p && p.rest ? 'riposo' : 'nessuna';
-  return (p.freeName || E.TEMPLATES[p.tid].name) + ', ' + E.SPORTS[p.sport].name + ', ' + p.dur + ' minuti, ' + E.LEVELS[p.level] + (E.isKey(p) ? ', seduta chiave' : '') + (p.reasons && p.reasons.length ? '. Motivi: ' + p.reasons.join('; ') : '');
+  return coachPlanTxt(p) + (p.reasons && p.reasons.length ? '. Motivi: ' + p.reasons.join('; ') : '');
 }
 // genera ciò che manca (un compito per volta), poi ridisegna solo la card
 function coachFill(d, manual) {
@@ -1417,7 +1427,7 @@ function coachFill(d, manual) {
     const pl = S.plans[ad.day], acts = coachDayActs(ad.day);
     const ask = 'Commenta le attività di ' + (ad.day === d ? 'oggi' : 'ieri') + ' (' + ad.day + '): ' +
       acts.map(a => (E.SPORTS[a.sport] ? E.SPORTS[a.sport].name : a.sport) + ' "' + (a.name || '') + '", ' + a.min + ' minuti, carico ' + Math.round(a.load || 0) + ', livello ' + (E.LEVELS[a.level] || '-') + (a.rpe ? ', RPE ' + a.rpe : ', RPE non ancora inserito') + (a.feel ? ', sensazione ' + a.feel + '/5' : '')).join('; ') +
-      '. Seduta proposta da SMG quel giorno: ' + (pl && !pl.rest && pl.tid && E.TEMPLATES[pl.tid] ? (pl.freeName || E.TEMPLATES[pl.tid].name) + ', ' + pl.dur + ' minuti, ' + E.LEVELS[pl.level] : 'nessuna (riposo o giorno libero)') +
+      '. Seduta di quel giorno: ' + (coachPlanTxt(pl) || 'nessuna (riposo o giorno libero)') + (pl && pl.free ? '. Confronta l\'attività con quello che ha scelto lui, e solo se serve ricorda cosa proponeva SMG: non dire che SMG proponeva la durata scelta da lui' : '') +
       '.\nDimmi in breve: com\'è andata rispetto al previsto, una cosa da notare, e cosa conta per i prossimi giorni (seduta di domani o settimana). Se c\'è una corsa, dimmi a che punto sono del piano di ripresa.';
     coachActDetail(acts, pl).catch(() => '').then(det => aiAsk(coachCtx(d) + '\n\n' + (det ? det + '\n\n' : '') + ask + (det ? ' Usa i blocchi: confronta blocco per blocco con la seduta prevista (watt e FC rispetto agli obiettivi, blocchi completati, cali nell\'ultima parte, FC a parità di watt tra i blocchi) e cita i numeri che contano.' : ''), 650)).then(t => { C.a[ad.id] = { t, at: Date.now() }; }).catch(e => { C.a[ad.id] = { err: aiErr(e), sess: COACH_SESS }; })
       .finally(() => {
