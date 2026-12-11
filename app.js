@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.65';
+const APP_V = '1.66';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -932,6 +932,77 @@ function compareText(c) {
     x.d + (x.me ? ' (questa)' : '') + ': ' + (sed ? 'blocchi di lavoro ' + rr(x.wW) + ' W, FC ' + rr(x.wHr) + ' (' + x.wN + ' blocchi, ' + Math.round(x.wMin || 0) + ' min)' :
       'tempo ' + hms(x.t) + ', ' + (run ? 'passo ' + paceTxt(x.spd) : n1((x.spd || 0) * 3.6) + ' km/h') + ', ' + rr(x.w) + ' W, FC ' + rr(x.hr)) + ', RPE ' + (x.rpe || '-')).join('\n');
 }
+/* ---------- Mappa e profilo altimetrico di un'attività all'aperto ---------- */
+// dagli stream di Intervals: punti [lat,lng] (due formati possibili), distanza progressiva e altitudine allineate
+function geoFromStreams(st) {
+  const by = t => (st || []).find(x => x.type === t);
+  const L0 = by('latlng'); if (!L0 || !Array.isArray(L0.data)) return null;
+  const dist = by('distance') && by('distance').data, alt = by('altitude') && by('altitude').data;
+  const pts = [];
+  L0.data.forEach((v, i) => {
+    const w = Array.isArray(L0.data2) ? L0.data2[i] : null;
+    let p = null;
+    if (Array.isArray(v) && v.length === 2 && v[0] && v[1]) p = [+v[0], +v[1]];
+    else if (v != null && w != null && +v && +w) p = [+v, +w];
+    if (p) pts.push({ p, d: dist && dist[i] != null ? +dist[i] : null, a: alt && alt[i] != null ? +alt[i] : null });
+  });
+  if (pts.length < 10) return null;
+  // distanza calcolata dai punti se lo stream non c'è
+  if (pts.some(x => x.d == null)) { let d = 0; pts.forEach((x, i) => { if (i) d += kmDist(pts[i - 1].p, x.p) * 1000; x.d = d; }); }
+  const step = Math.max(1, Math.floor(pts.length / 400)), red = pts.filter((_, i) => i % step === 0);
+  const prof = red.filter(x => x.a != null).length >= 10 ? red.filter(x => x.a != null) : null;
+  let gain = 0; if (prof) { let base = prof[0].a; prof.forEach(x => { if (x.a > base + 3) { gain += x.a - base; base = x.a; } else if (x.a < base) base = x.a; }); }
+  return { line: red.map(x => x.p), prof, gain: Math.round(gain) };
+}
+function elevHTML(g) {
+  const P = g.prof, W = 600, H = 120, d0 = P[0].d, d1 = P[P.length - 1].d || 1;
+  let mn = Math.min(...P.map(x => x.a)), mx = Math.max(...P.map(x => x.a)); if (mx - mn < 10) mx = mn + 10;
+  const X = d => ((d - d0) / (d1 - d0 || 1) * W).toFixed(1), Y = a => (H - 6 - (a - mn) / (mx - mn) * (H - 14)).toFixed(1);
+  const path = P.map((x, i) => (i ? 'L' : 'M') + X(x.d) + ' ' + Y(x.a)).join('');
+  return '<div class="elev"><div class="sh"><b>Profilo altimetrico</b><span id="elevTxt">' + n1((d1 - d0) / 1000) + ' km · +' + g.gain + ' m · da ' + Math.round(mn) + ' a ' + Math.round(mx) + ' m</span></div>' +
+    '<svg id="elevSvg" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none"><path d="' + path + ' L' + W + ' ' + H + ' L0 ' + H + 'Z" fill="#7BD88F" opacity=".18"/><path d="' + path + '" fill="none" stroke="#7BD88F" stroke-width="2" vector-effect="non-scaling-stroke"/>' +
+    '<line id="elevCur" x1="-10" x2="-10" y1="0" y2="' + H + '" stroke="#fff" stroke-width="1" vector-effect="non-scaling-stroke" opacity=".7"/></svg>' +
+    '<div class="elx"><span>0 km</span><span>' + n1((d1 - d0) / 2000) + ' km</span><span>' + n1((d1 - d0) / 1000) + ' km</span></div>' +
+    '<p class="mut" style="font-size:12px;margin:4px 2px 0">Tocca o trascina il profilo per vedere il punto sulla mappa.</p></div>';
+}
+// Leaflet (mappe open source) caricato solo quando serve
+let leafletP = null;
+function loadLeaflet() {
+  if (window.L && window.L.map) return Promise.resolve(window.L);
+  if (leafletP) return leafletP;
+  leafletP = new Promise((ok, ko) => {
+    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'; document.head.appendChild(css);
+    const js = document.createElement('script'); js.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'; js.onload = () => ok(window.L); js.onerror = () => { leafletP = null; ko(new Error('leaflet')); }; document.head.appendChild(js);
+  });
+  return leafletP;
+}
+async function drawActMap(g) {
+  const el = document.getElementById('actMap'); if (!el) return;
+  let L; try { L = await loadLeaflet(); } catch (e) { el.innerHTML = '<div class="mut" style="padding:14px;font-size:13px">Mappa non disponibile senza connessione.</div>'; return; }
+  if (!document.getElementById('actMap')) return;
+  el.innerHTML = '';
+  const map = L.map(el, { zoomControl: true, scrollWheelZoom: false, attributionControl: true });
+  const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' });
+  const topo = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { maxZoom: 17, subdomains: 'abc', attribution: '© OpenStreetMap, SRTM · stile © OpenTopoMap (CC-BY-SA)' });
+  osm.addTo(map); L.control.layers({ 'Mappa': osm, 'Rilievo': topo }, null, { position: 'topright' }).addTo(map);
+  const line = L.polyline(g.line, { color: '#FF6A3D', weight: 4, opacity: .9 }).addTo(map);
+  L.circleMarker(g.line[0], { radius: 6, color: '#fff', weight: 2, fillColor: '#2ECC71', fillOpacity: 1 }).addTo(map).bindTooltip('Partenza');
+  L.circleMarker(g.line[g.line.length - 1], { radius: 6, color: '#fff', weight: 2, fillColor: '#FF3D6E', fillOpacity: 1 }).addTo(map).bindTooltip('Arrivo');
+  map.fitBounds(line.getBounds(), { padding: [16, 16] });
+  setTimeout(() => map.invalidateSize(), 250);
+  // profilo collegato alla mappa
+  const svg = document.getElementById('elevSvg'); if (!svg || !g.prof) return;
+  const dot = L.circleMarker(g.prof[0].p, { radius: 7, color: '#fff', weight: 2, fillColor: '#3FD4FF', fillOpacity: 1 });
+  const P = g.prof, d0 = P[0].d, d1 = P[P.length - 1].d || 1, cur = document.getElementById('elevCur'), txt = document.getElementById('elevTxt'), txt0 = txt ? txt.textContent : '';
+  const at = e => { const r = svg.getBoundingClientRect(); const x = Math.min(Math.max(((e.touches ? e.touches[0].clientX : e.clientX) - r.left) / r.width, 0), 1);
+    const target = d0 + x * (d1 - d0); let k = 0; while (k < P.length - 1 && P[k].d < target) k++;
+    cur.setAttribute('x1', (x * 600).toFixed(1)); cur.setAttribute('x2', (x * 600).toFixed(1));
+    dot.setLatLng(P[k].p); if (!map.hasLayer(dot)) dot.addTo(map);
+    if (txt) txt.textContent = n1((P[k].d - d0) / 1000) + ' km · ' + Math.round(P[k].a) + ' m'; };
+  ['pointerdown', 'pointermove'].forEach(ev => svg.addEventListener(ev, e => { if (ev === 'pointermove' && e.pointerType === 'mouse' && !e.buttons) return; at(e); }));
+  svg.addEventListener('touchmove', e => { e.preventDefault(); at(e); }, { passive: false });
+  svg.addEventListener('pointerleave', () => { if (txt) txt.textContent = txt0; });
+}
 async function openActSheet(id) {
   if (!id) { toast('Dettaglio non ancora disponibile: tocca Aggiorna nel Profilo'); return; }
   if (!icuOn()) { toast('Collega Intervals.icu nel Profilo'); return; }
@@ -939,7 +1010,7 @@ async function openActSheet(id) {
   let a, st = [];
   try {
     a = await icuAct(encodeURIComponent(id));
-    try { st = await icuAct(encodeURIComponent(id) + '/streams.json?types=heartrate,watts,altitude,cadence,velocity_smooth'); } catch (e) {}
+    try { st = await icuAct(encodeURIComponent(id) + '/streams.json?types=heartrate,watts,altitude,cadence,velocity_smooth,latlng,distance'); } catch (e) {}
   } catch (e) { $('#sheetBody').innerHTML = '<div class="guide"><h2>Attività</h2><p class="intro">Non riesco a leggere l\'attività (' + (e.status || 'rete') + '). ' + (e.status === 403 || e.status === 422 ? 'Succede con le attività arrivate a Intervals da Strava: Strava non permette ad altre app di leggerne i dati. Quelle caricate da Garmin si aprono normalmente.' : 'Riprova più tardi o aprila su Intervals.icu.') + '</p><a class="btn full" target="_blank" rel="noopener" href="https://intervals.icu/activities/' + encodeURIComponent(id) + '">Apri su Intervals.icu</a></div>'; return; }
   if (!sheetOpen()) return;
   const sp = E.activitySport(a.type), P = S.profile, tiles = [];
@@ -975,8 +1046,10 @@ async function openActSheet(id) {
   // a piedi: passo (dalla velocità, più in alto = più veloce; soste escluse) e cadenza in passi/min senza gli zeri delle soste
   const vel = foot && get('velocity_smooth') ? get('velocity_smooth').map(v => v != null && v >= 0.5 ? v : null) : null;
   const cad = get('cadence'), cadF = cad && foot ? cad.map(c => c ? c * cadK : null) : cad;
+  // traccia GPS e profilo altimetrico in base ai km (uscite all'aperto e corse con GPS)
+  const geo = geoFromStreams(st);
   const charts = (vel ? streamSVG(vel, '#2DB4F2', 'Passo', '', paceTxt, 'più veloce') : '') + streamSVG(get('watts'), '#FFC940', 'Potenza', ' W') + streamSVG(get('heartrate'), '#FF6A8E', 'Frequenza cardiaca', ' bpm') +
-    streamSVG(get('altitude'), '#7BD88F', 'Altitudine', ' m') + streamSVG(cadF, '#3FD4FF', 'Cadenza', foot ? ' passi/min' : ' rpm');
+    (geo && geo.prof ? '' : streamSVG(get('altitude'), '#7BD88F', 'Altitudine', ' m')) + streamSVG(cadF, '#3FD4FF', 'Cadenza', foot ? ' passi/min' : ' rpm');
   let zones = '';
   const hz = a.icu_hr_zone_times; if (Array.isArray(hz) && hz.length) zones += zonesHTML('Tempo nelle zone cardio', hz.map(Number), hz.map((_, i) => 'Z' + (i + 1)), ['#5E6A82', '#3FD4FF', '#C4FF45', '#FFC940', '#FF6A3D', '#FF3D6E', '#D24BFF']);
   const gz = foot && (Array.isArray(a.gap_zone_times) && a.gap_zone_times.some(Number) ? a.gap_zone_times : a.pace_zone_times);
@@ -984,11 +1057,13 @@ async function openActSheet(id) {
   const pz = a.icu_zone_times; if (Array.isArray(pz) && pz.length) { const pz2 = pz.filter(z => z && z.id && z.id !== 'SS'); zones += zonesHTML('Tempo nelle zone di potenza', pz2.map(z => +z.secs || 0), pz2.map(z => z.id), ['#5E6A82', '#3FD4FF', '#C4FF45', '#FFC940', '#FF6A3D', '#FF3D6E', '#D24BFF', '#D24BFF']); }
   const when = (a.start_date_local || '').slice(0, 16).replace('T', ' ');
   $('#sheetBody').innerHTML = '<div class="actd"><div class="meta">' + sportIcon(sp === 'other' ? 'road' : sp) + '<div><h2>' + esc(a.name || a.type) + '</h2><small>' + (when ? longDate(when.slice(0, 10)) + ' · ' + when.slice(11) : '') + (a.device_name ? ' · ' + esc(a.device_name) : '') + '</small></div></div>' +
+    (geo ? '<div class="amap" id="actMap"><div class="mut" style="padding:14px;font-size:13px">Carico la mappa…</div></div>' + (geo.prof ? elevHTML(geo) : '') : '') +
     '<div class="tiles at">' + tiles.join('') + '</div>' + charts + zones +
     (a.description ? '<p class="mut" style="font-size:13px;white-space:pre-line;margin:12px 2px 0">' + esc(String(a.description).slice(0, 600)) + '</p>' : '') +
     '<div id="cmpBox"><div class="cmp"><div class="sh"><b>Confronto con le volte precedenti</b><span>' + ico('sync', 'spin') + '</span></div></div></div>' +
     '<a class="btn full" style="margin-top:14px" target="_blank" rel="noopener" href="https://intervals.icu/activities/' + encodeURIComponent(id) + '">' + ico('link') + 'Apri su Intervals.icu</a></div>';
   void P;
+  if (geo) drawActMap(geo);
   compareData(String(id)).then(c => { const box = document.getElementById('cmpBox'); if (box && sheetOpen()) box.innerHTML = c ? compareHTML(c) : ''; })
     .catch(() => { const box = document.getElementById('cmpBox'); if (box) box.innerHTML = ''; });
 }
@@ -2061,7 +2136,7 @@ const GUIDE = [
     <li><b>Pollini</b>: il pallino prende il polline messo peggio tra graminacee, betulla, ontano, olivo, artemisia e ambrosia (media della giornata, previsione CAMS Europa). Classi della rete italiana POLLnet: <span style="color:#4ADE80">●</span> assenti, <span style="color:#FACC15">●</span> bassi, <span style="color:#FB923C">●</span> medi, <span style="color:#F87171">●</span> alti; grigio = fuori stagione. Tocca il pallino per il dettaglio di ogni polline. Cipresso, nocciolo, ortica e altri non sono previsti: per quelli c'è il bollettino ARPA.</li>
     <li><b>Buio</b>: se all'ora in cui esci è già buio, la bici da strada non viene proposta e di solito si va sui rulli. La MTB con le luci arriva ogni tanto, solo con tempo asciutto, poco vento e almeno 5 gradi; puoi sempre sceglierla tu dal chip Sport. Se parti col sole ma rientri dopo il tramonto, te lo ricorda: porta le luci.</li></ul>`],
   ['cal', 'Diario e grafico', `<ul><li>Settimana per settimana: sedute, tempo, carico, sedute dure. Quando da Intervals arriva l'attività vera, il diario mostra quella (nome, sport, durata, livello) con accanto la proposta di SMG. Tocca un giorno passato per vedere cosa hai fatto e la seduta proposta, o per segnarla.</li>
-    <li><b>Dettaglio dell'attività</b>: tocca un'attività (in Oggi o nel giorno del diario) per vedere tutte le statistiche registrate: tempo, distanza, dislivello, velocità (per corsa e camminata il passo al km), potenza media e normalizzata, intensità, carico, FC media e massima, cadenza (a piedi in passi al minuto), calorie, efficienza, deriva cardiaca, sforzo percepito; per la corsa anche il <b>passo corretto per la pendenza (GAP)</b>, cioè il passo equivalente in piano, e il tempo nelle zone di passo; poi i grafici di passo (a piedi), potenza, FC, altitudine e cadenza e il tempo nelle zone. I dati arrivano da Intervals.icu al momento, quindi serve la connessione; in fondo c'è il collegamento per aprirla su Intervals.</li>
+    <li><b>Dettaglio dell'attività</b>: tocca un'attività (in Oggi o nel giorno del diario) per vedere tutte le statistiche registrate: tempo, distanza, dislivello, velocità (per corsa e camminata il passo al km), potenza media e normalizzata, intensità, carico, FC media e massima, cadenza (a piedi in passi al minuto), calorie, efficienza, deriva cardiaca, sforzo percepito; per la corsa anche il <b>passo corretto per la pendenza (GAP)</b>, cioè il passo equivalente in piano, e il tempo nelle zone di passo; poi, per le uscite all'aperto e le corse con il GPS, la <b>mappa con la traccia</b> (partenza in verde, arrivo in rosso; in alto a destra puoi passare da Mappa a Rilievo, comoda per la MTB) e il <b>profilo altimetrico</b> in base ai km con il dislivello positivo: tocca o trascina il profilo e il punto si sposta sulla mappa; quindi i grafici di passo (a piedi), potenza, FC e cadenza e il tempo nelle zone. I dati arrivano da Intervals.icu al momento, quindi serve la connessione; in fondo c'è il collegamento per aprirla su Intervals.</li>
     <li><b>Confronto con le volte precedenti</b>: in fondo al dettaglio di un'attività SMG la mette a confronto con le ultime volte (al massimo 4, negli ultimi 42 giorni). Se era una seduta di SMG (non "Decido io"), cerca la <b>stessa seduta</b> e confronta i blocchi di lavoro: watt, FC e <b>watt per battito</b> (più è alto, meno ti costa la stessa potenza), più l'RPE. Se invece era un'uscita all'aperto o una corsa, cerca lo <b>stesso percorso</b>: stesso sport, distanza entro l'8%, dislivello simile e soprattutto <b>tracce GPS sovrapposte</b> (almeno l'80% di ciascuna a meno di 150 m dall'altra), così due giri diversi partiti da casa con numeri simili non vengono confusi. Senza traccia GPS il percorso non viene confrontato. Confronta tempo, velocità o passo, watt, FC, watt per battito e RPE. All'aperto vento, freddo e soste pesano: conta la tendenza su più uscite, non la singola. Nella corsa i watt sono quelli stimati dal Fenix, da confrontare solo tra corse come quelle. Anche il coach riceve il confronto e lo usa nei commenti.</li>
     <li><b>Andamento della forma</b>: fitness (azzurro) e fatica (rosa) delle ultime 8 settimane. Se la fitness sale, stai migliorando. Tocca il grafico per i valori del giorno.</li></ul>`],
   ['link', 'Intervals, Garmin, MyWhoosh', `<ul><li><b>SMG → Intervals → Garmin Connect → Fenix ed Edge</b>; e <b>Intervals → MyWhoosh</b> per le sedute indoor.</li>
