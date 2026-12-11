@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.62';
+const APP_V = '1.63';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -89,6 +89,7 @@ const sportIcon = s => '<div class="sporticon" style="background:' + SH[s] + '24
 const GG = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
 const MM = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+function shortDate(d) { const x = E.parse(d); return GG[x.getDay()].slice(0, 3) + ' ' + x.getDate() + '/' + (x.getMonth() + 1); }
 function longDate(d) { const x = E.parse(d); return cap(GG[x.getDay()]) + ' ' + x.getDate() + ' ' + MM[x.getMonth()]; }
 function fmtMin(m) { m = Math.round(m); if (m < 60) return m + "'"; const h = Math.floor(m / 60), r = m % 60; return h + 'h' + (r ? String(r).padStart(2, '0') : ''); }
 function fmtStep(s) { const m = Math.floor(s / 60), r = s % 60; if (!m) return r + '"'; return m + "'" + (r ? String(r).padStart(2, '0') + '"' : ''); }
@@ -335,9 +336,8 @@ async function icuSync(quiet) {
       list.push(Object.assign({ id: a.id != null ? String(a.id) : null, t0, watts: !!(a.icu_average_watts || a.average_watts), hr: !!a.average_heartrate, sport: E.activitySport(a.type), level: E.activityLevel(a, S.profile), name: a.name || a.type,
         min: Math.round((a.moving_time || a.elapsed_time || 0) / 60), load: a.icu_training_load || 0,
         rpe: rpe >= 1 && rpe <= 10 ? rpe : null, feel: feel >= 1 && feel <= 5 ? feel : null },
-        // corsa: watt del Fenix, FC media (fascia HRM 600), km e dislivello, per confrontare watt e FC nel tempo (dicembre 2026)
-        E.activitySport(a.type) === 'run' ? { wAvg: Math.round(a.icu_average_watts || a.average_watts || 0) || null, hrAvg: Math.round(a.average_heartrate || 0) || null,
-          km: a.distance ? Math.round(a.distance / 10) / 100 : null, up: a.total_elevation_gain != null ? Math.round(a.total_elevation_gain) : null } : {}));
+        // per i confronti (stessa seduta, stesso percorso) e per watt/FC della corsa: watt e FC medi (fascia HRM 600), km, dislivello, velocità, punto di partenza se c'è
+        actMetrics(a)));
     });
     for (let d = E.addDays(t, -42); d <= t; d = E.addDays(d, 1)) { if (byDay[d]) S.activities[d] = byDay[d]; else delete S.activities[d]; }
     // storico: le sedute SMG inviate restano nel calendario di Intervals, così il diario si ricostruisce anche dopo un cambio di telefono
@@ -824,6 +824,81 @@ function zonesHTML(title, secs, names, colors) {
   return '<div class="zn"><div class="sh"><b>' + title + '</b></div>' + secs.map((x, i) => !x ? '' :
     '<div class="zr"><span>' + names[i] + '</span><i><em style="width:' + (x / tot * 100).toFixed(1) + '%;background:' + colors[i] + '"></em></i><small>' + hms(x) + ' · ' + Math.round(x / tot * 100) + '%</small></div>').join('') + '</div>';
 }
+// metriche compatte salvate per ogni attività (servono ai confronti anche senza rileggere Intervals)
+function actMetrics(a) {
+  const ll = Array.isArray(a.start_latlng) && a.start_latlng.length === 2 && a.start_latlng.every(v => isFinite(+v) && +v !== 0) ? a.start_latlng.map(v => Math.round(+v * 1000) / 1000) : null;
+  return { wAvg: Math.round(a.icu_average_watts || a.average_watts || 0) || null, hrAvg: Math.round(a.average_heartrate || 0) || null,
+    km: a.distance ? Math.round(a.distance / 10) / 100 : null, up: a.total_elevation_gain != null ? Math.round(a.total_elevation_gain) : null,
+    spd: a.average_speed ? Math.round(a.average_speed * 100) / 100 : null, ll };
+}
+/* ---------- Confronto con le volte precedenti: stessa seduta di SMG o stesso percorso ---------- */
+const localDay = t => { const x = new Date(t); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
+const kmDist = (p, q) => { const R = 6371, r = Math.PI / 180, dLa = (q[0] - p[0]) * r, dLo = (q[1] - p[1]) * r; const h = Math.sin(dLa / 2) ** 2 + Math.cos(p[0] * r) * Math.cos(q[0] * r) * Math.sin(dLo / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
+function findAct(id) { for (const d of Object.keys(S.activities || {})) { const x = (S.activities[d] || []).find(y => y.id === id); if (x) return { d, a: x }; } return null; }
+// trova le volte precedenti (al massimo 4): stessa seduta di SMG fatta (non "Decido io"), altrimenti stesso percorso all'aperto
+function cmpCandidates(id) {
+  const me = findAct(id); if (!me) return null;
+  const { d, a } = me, pl = S.plans[d];
+  const days = Object.keys(S.activities || {}).filter(x => x < d).sort().reverse();
+  if (pl && !pl.rest && !pl.free && pl.tid && E.TEMPLATES[pl.tid] && pl.status === 'done' && pl.sport === a.sport) {
+    const prev = [];
+    days.forEach(x => { const q = S.plans[x]; if (prev.length >= 4 || !q || q.free || q.tid !== pl.tid || q.sport !== pl.sport || q.status !== 'done') return;
+      const b = (S.activities[x] || []).filter(y => y.sport === a.sport && y.id).sort((p, r) => (r.min || 0) - (p.min || 0))[0]; if (b) prev.push({ d: x, a: b }); });
+    if (prev.length) return { kind: 'seduta', label: 'Stessa seduta: ' + E.TEMPLATES[pl.tid].name, me, prev };
+  }
+  if (a.sport !== 'indoor' && a.km > 1) {
+    const prev = [];
+    days.forEach(x => (S.activities[x] || []).forEach(b => {
+      if (prev.length >= 4 || b.sport !== a.sport || !b.id || !(b.km > 1)) return;
+      if (Math.abs(b.km - a.km) / a.km > 0.08) return;                                            // distanza entro l'8%
+      if (a.up != null && b.up != null && Math.abs(b.up - a.up) > Math.max(40, 0.2 * a.up)) return; // dislivello entro il 20% (almeno 40 m)
+      if (a.ll && b.ll && kmDist(a.ll, b.ll) > 1.5) return;                                       // partenza entro 1,5 km, se il dato c'è
+      prev.push({ d: x, a: b });
+    }));
+    if (prev.length) return { kind: 'percorso', label: 'Stesso percorso' + (a.ll ? '' : ' (riconosciuto da distanza e dislivello)') + ': ' + n1(a.km) + ' km, ' + (a.up != null ? a.up + ' m' : '') , me, prev };
+  }
+  return { kind: null, me, prev: [] };
+}
+// dal dettaglio di Intervals: blocchi di lavoro (se ci sono) e totali
+const cmpCache = {};
+async function cmpDetail(id) {
+  if (cmpCache[id]) return cmpCache[id];
+  const x = await icuAct(encodeURIComponent(id) + '?intervals=true');
+  const w = (x.icu_intervals || []).filter(i => i.type === 'WORK' && (i.moving_time || i.elapsed_time) >= 60);
+  const T = w.reduce((s, i) => s + (i.moving_time || i.elapsed_time), 0);
+  const avg = k => T ? w.reduce((s, i) => s + (+i[k] || 0) * (i.moving_time || i.elapsed_time), 0) / T : null;
+  const rpe = +(x.icu_rpe || x.perceived_exertion || 0) || null;
+  return cmpCache[id] = { t: x.moving_time || x.elapsed_time, spd: x.average_speed, w: x.icu_average_watts || x.average_watts, hr: x.average_heartrate, rpe,
+    wW: T ? avg('average_watts') : null, wHr: T ? avg('average_heartrate') : null, wMin: T / 60, wN: w.length };
+}
+async function compareData(id) {
+  const c = cmpCandidates(id); if (!c || !c.kind) return c;
+  const rows = [];
+  for (const r of [c.me].concat(c.prev)) { try { rows.push(Object.assign({ d: r.d, me: r === c.me }, await cmpDetail(r.a.id))); } catch (e) { rows.push({ d: r.d, me: r === c.me, err: e.status || 'rete' }); } }
+  return Object.assign(c, { rows });
+}
+const r2 = v => v == null || !isFinite(v) ? '—' : v.toFixed(2).replace('.', ',');
+const rr = v => v == null || !isFinite(v) || !v ? '—' : Math.round(v) + '';
+function compareHTML(c) {
+  if (!c || !c.kind) return '<div class="cmp"><div class="sh"><b>Confronto con le volte precedenti</b></div><p>Nessuna seduta uguale o percorso simile negli ultimi 42 giorni.</p></div>';
+  const run = c.me.a.sport === 'run' || c.me.a.sport === 'walk', sed = c.kind === 'seduta';
+  const head = sed ? ['Data', 'W lavoro', 'FC lavoro', 'W/battito', 'RPE'] : ['Data', 'Tempo', run ? 'Passo' : 'km/h', 'W', 'FC', 'W/battito', 'RPE'];
+  const row = x => x.err ? '<tr' + (x.me ? ' class="me"' : '') + '><td>' + shortDate(x.d) + '</td><td colspan="' + (head.length - 1) + '">non leggibile (' + x.err + ')</td></tr>' :
+    '<tr' + (x.me ? ' class="me"' : '') + '><td>' + shortDate(x.d) + (x.me ? ' ●' : '') + '</td>' + (sed
+      ? '<td>' + rr(x.wW || x.w) + '</td><td>' + rr(x.wHr || x.hr) + '</td><td>' + r2((x.wW || x.w) / (x.wHr || x.hr)) + '</td>'
+      : '<td>' + hms(x.t) + '</td><td>' + (run ? paceTxt(x.spd).replace('/km', '') : n1((x.spd || 0) * 3.6)) + '</td><td>' + rr(x.w) + '</td><td>' + rr(x.hr) + '</td><td>' + r2(x.w / x.hr) + '</td>') +
+    '<td>' + (x.rpe || '—') + '</td></tr>';
+  return '<div class="cmp"><div class="sh"><b>Confronto con le volte precedenti</b><span>' + esc(c.label) + '</span></div><div class="tw"><table><tr>' + head.map(h => '<th>' + h + '</th>').join('') + '</tr>' + c.rows.map(row).join('') + '</table></div>' +
+    '<p>' + (sed ? 'Media dei blocchi di lavoro rilevati da Intervals (senza riscaldamento e recuperi). A parità di watt, una FC più bassa vuol dire che la stessa fatica ti costa meno.' : 'Valori medi dell\'intera attività. All\'aperto vento, temperatura e soste pesano: guarda la tendenza su più uscite, non la singola.') +
+    (run ? ' Nella corsa i watt sono quelli stimati dal Fenix: confrontali solo tra corse come queste.' : '') + '</p></div>';
+}
+function compareText(c) {
+  if (!c || !c.kind || !c.rows) return '';
+  const run = c.me.a.sport === 'run' || c.me.a.sport === 'walk', sed = c.kind === 'seduta';
+  return 'CONFRONTO CON LE VOLTE PRECEDENTI (' + c.label + '; la prima riga è questa attività):\n' + c.rows.map(x => x.err ? x.d + ': non leggibile' :
+    x.d + (x.me ? ' (questa)' : '') + ': ' + (sed ? 'blocchi di lavoro ' + rr(x.wW) + ' W, FC ' + rr(x.wHr) + ' (' + x.wN + ' blocchi, ' + Math.round(x.wMin || 0) + ' min)' :
+      'tempo ' + hms(x.t) + ', ' + (run ? 'passo ' + paceTxt(x.spd) : n1((x.spd || 0) * 3.6) + ' km/h') + ', ' + rr(x.w) + ' W, FC ' + rr(x.hr)) + ', RPE ' + (x.rpe || '-')).join('\n');
+}
 async function openActSheet(id) {
   if (!id) { toast('Dettaglio non ancora disponibile: tocca Aggiorna nel Profilo'); return; }
   if (!icuOn()) { toast('Collega Intervals.icu nel Profilo'); return; }
@@ -878,8 +953,11 @@ async function openActSheet(id) {
   $('#sheetBody').innerHTML = '<div class="actd"><div class="meta">' + sportIcon(sp === 'other' ? 'road' : sp) + '<div><h2>' + esc(a.name || a.type) + '</h2><small>' + (when ? longDate(when.slice(0, 10)) + ' · ' + when.slice(11) : '') + (a.device_name ? ' · ' + esc(a.device_name) : '') + '</small></div></div>' +
     '<div class="tiles at">' + tiles.join('') + '</div>' + charts + zones +
     (a.description ? '<p class="mut" style="font-size:13px;white-space:pre-line;margin:12px 2px 0">' + esc(String(a.description).slice(0, 600)) + '</p>' : '') +
+    '<div id="cmpBox"><div class="cmp"><div class="sh"><b>Confronto con le volte precedenti</b><span>' + ico('sync', 'spin') + '</span></div></div></div>' +
     '<a class="btn full" style="margin-top:14px" target="_blank" rel="noopener" href="https://intervals.icu/activities/' + encodeURIComponent(id) + '">' + ico('link') + 'Apri su Intervals.icu</a></div>';
   void P;
+  compareData(String(id)).then(c => { const box = document.getElementById('cmpBox'); if (box && sheetOpen()) box.innerHTML = c ? compareHTML(c) : ''; })
+    .catch(() => { const box = document.getElementById('cmpBox'); if (box) box.innerHTML = ''; });
 }
 document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-act]'); if (b) { e.preventDefault(); openActSheet(b.dataset.act); } });
 function restHTML(p) {
@@ -1194,7 +1272,7 @@ const aiSetKey = k => { try { k ? localStorage.setItem(AIK, k) : localStorage.re
 const coachSt = () => (S.coach = S.coach || { model: 'sonnet', auto: true, a: {}, m: {}, qa: [] });
 const coachOn = () => !!aiKey();
 const coachBusy = new Set();
-const COACH_V = 19;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
+const COACH_V = 20;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
 
 const COACH_SYS = `Sei il coach di Fabrizio dentro SMG – SudoMaGodo, la sua app personale di allenamento (bici da strada, MTB/gravel, rulli Tacx con MyWhoosh, corsa). Rispondi sempre in italiano, con tono diretto, concreto e amichevole, come un allenatore che lo conosce. Dai del tu.
 
@@ -1225,6 +1303,7 @@ Affidabilità, regole che non puoi violare:
 - Blocchi rilevati da Intervals: li individua Intervals in automatico e non sempre coincidono con la seduta prevista. Può unire due passi in un solo blocco (es. la partenza forte da 1′ dentro il blocco da 8′, che diventa di circa 9′) o spezzarne uno in due. Abbina i blocchi alla seduta prevista con il minuto di inizio di ciascuno ("dal min") e la sequenza prevista minuto per minuto. Quando un blocco ne contiene due, dillo con soggetto esplicito ("Intervals ha unito la partenza forte al blocco di soglia") e ricorda che i suoi watt medi mescolano i due passi, quindi non sono i watt della soglia. Non scrivere mai frasi con soggetto sottinteso o ambiguo ("li ha sommati"): chi legge deve capire subito chi ha fatto cosa. Se l'abbinamento non è chiaro, dillo invece di indovinare.
 - Deriva cardiaca (decoupling) di Intervals: è calcolata sull'intera attività confrontando la prima e la seconda metà, quindi ha senso solo su sforzi costanti (fondo lungo). Sulle sedute a intervalli NON citarla e non inventare spiegazioni sul perché è alta o bassa: per capire la fatica guarda la FC a parità di watt tra un blocco di lavoro e l'altro.
 - Se un dato non si può interpretare con certezza, dillo in una frase invece di proporre una spiegazione.
+- CONFRONTO CON LE VOLTE PRECEDENTI (quando c'è): stessa seduta di SMG o stesso percorso negli ultimi 42 giorni. Per la stessa seduta confronta i blocchi di lavoro: a parità di watt, FC più bassa = la stessa fatica costa meno (progresso); watt più alti con la stessa FC = progresso. Per lo stesso percorso all'aperto conta che vento, temperatura e soste cambiano tutto: indica la tendenza solo se è chiara su più uscite. Differenze di 1-3 battiti o di pochi watt sono rumore: non trarne conclusioni. Cita una o due cifre, non tutta la tabella (lui la vede nell'app).
 - Watt nella corsa: sono la potenza di corsa stimata dal Fenix 8 (Garmin Running Power, misurata al polso, comprende anche il vento). È un dato vero, non un errore, ma è su una scala diversa dai watt della bici e non c'è ancora una soglia di corsa affidabile: l'FTP di corsa su Intervals è vecchia, si rifà dopo il test di corsa di gennaio. Quindi non giudicare l'intensità della corsa dai watt (lo fai dalla FC) e non confrontarli con la bici o con le zone. Puoi usarli solo per confronti tra corse simili, sullo stesso percorso, ad esempio watt a parità di FC. Non dire mai che la corsa "non ha potenza" o che i watt non hanno senso.
 - Nella fase 2 della corsa si corre facile: se la FC di una corsa va oltre il tetto del fondo (circa 89% della soglia di corsa) per più di qualche minuto, dillo con i numeri, senza drammi, anche quando la corsa l'ha scelta lui con "Decido io".
 - Due sedute chiave (o dure) in due giorni di fila non le propone SMG. Se nei prossimi giorni vedi una chiave il giorno dopo una seduta dura già fatta, non avallarla: segnala che sembra un errore del motore e suggerisci fondo o corsa facile al suo posto.
@@ -1396,6 +1475,7 @@ async function coachActDetail(acts, pl) {
       (r(i.average_heartrate) != null ? ', FC ' + r(i.average_heartrate) + (r(i.max_heartrate) != null ? '/' + r(i.max_heartrate) : '') : '') +
       (r(i.average_cadence) != null ? ', ' + r(i.average_cadence) + ' rpm' : '')).join('\n');
     out.push('ATTIVITÀ REGISTRATA "' + (x.name || a.name || '') + '" (' + (x.type || a.sport) + ', potenza dai pedali Stages se presente: su MyWhoosh/Tacx la potenza letta è circa ' + Math.round((1 - (P.tacx && P.tacx.s ? P.tacx.t / P.tacx.s : 0.95)) * 100) + '% più bassa): ' + sum + (zt ? '\nTempo nelle zone di potenza: ' + zt : '') + (iv ? '\nBlocchi rilevati da Intervals:\n' + iv : '\nBlocchi: Intervals non ne ha rilevati.'));
+    try { const ct = compareText(await compareData(String(a.id))); if (ct) out.push(ct); } catch (e) { /* confronto non disponibile */ }
   }
   return out.join('\n\n');
 }
@@ -1949,6 +2029,7 @@ const GUIDE = [
     <li><b>Buio</b>: se all'ora in cui esci è già buio, la bici da strada non viene proposta e di solito si va sui rulli. La MTB con le luci arriva ogni tanto, solo con tempo asciutto, poco vento e almeno 5 gradi; puoi sempre sceglierla tu dal chip Sport. Se parti col sole ma rientri dopo il tramonto, te lo ricorda: porta le luci.</li></ul>`],
   ['cal', 'Diario e grafico', `<ul><li>Settimana per settimana: sedute, tempo, carico, sedute dure. Quando da Intervals arriva l'attività vera, il diario mostra quella (nome, sport, durata, livello) con accanto la proposta di SMG. Tocca un giorno passato per vedere cosa hai fatto e la seduta proposta, o per segnarla.</li>
     <li><b>Dettaglio dell'attività</b>: tocca un'attività (in Oggi o nel giorno del diario) per vedere tutte le statistiche registrate: tempo, distanza, dislivello, velocità (per corsa e camminata il passo al km), potenza media e normalizzata, intensità, carico, FC media e massima, cadenza (a piedi in passi al minuto), calorie, efficienza, deriva cardiaca, sforzo percepito; per la corsa anche il <b>passo corretto per la pendenza (GAP)</b>, cioè il passo equivalente in piano, e il tempo nelle zone di passo; poi i grafici di passo (a piedi), potenza, FC, altitudine e cadenza e il tempo nelle zone. I dati arrivano da Intervals.icu al momento, quindi serve la connessione; in fondo c'è il collegamento per aprirla su Intervals.</li>
+    <li><b>Confronto con le volte precedenti</b>: in fondo al dettaglio di un'attività SMG la mette a confronto con le ultime volte (al massimo 4, negli ultimi 42 giorni). Se era una seduta di SMG (non "Decido io"), cerca la <b>stessa seduta</b> e confronta i blocchi di lavoro: watt, FC e <b>watt per battito</b> (più è alto, meno ti costa la stessa potenza), più l'RPE. Se invece era un'uscita all'aperto o una corsa, cerca lo <b>stesso percorso</b>: stesso sport, distanza entro l'8%, dislivello simile e, quando c'è il dato, partenza entro 1,5 km. Confronta tempo, velocità o passo, watt, FC, watt per battito e RPE. All'aperto vento, freddo e soste pesano: conta la tendenza su più uscite, non la singola. Nella corsa i watt sono quelli stimati dal Fenix, da confrontare solo tra corse come quelle. Anche il coach riceve il confronto e lo usa nei commenti.</li>
     <li><b>Andamento della forma</b>: fitness (azzurro) e fatica (rosa) delle ultime 8 settimane. Se la fitness sale, stai migliorando. Tocca il grafico per i valori del giorno.</li></ul>`],
   ['link', 'Intervals, Garmin, MyWhoosh', `<ul><li><b>SMG → Intervals → Garmin Connect → Fenix ed Edge</b>; e <b>Intervals → MyWhoosh</b> per le sedute indoor.</li>
     <li>Da Garmin a Intervals arrivano attività, sonno, HRV, FC a riposo e peso. FTP e soglie no.</li>
