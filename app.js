@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.63';
+const APP_V = '1.64';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -871,8 +871,37 @@ async function cmpDetail(id) {
   return cmpCache[id] = { t: x.moving_time || x.elapsed_time, spd: x.average_speed, w: x.icu_average_watts || x.average_watts, hr: x.average_heartrate, rpe,
     wW: T ? avg('average_watts') : null, wHr: T ? avg('average_heartrate') : null, wMin: T / 60, wN: w.length };
 }
+// punto di partenza dalla traccia GPS (l'elenco delle attività di Intervals non lo contiene): primo punto valido dello stream latlng
+const startCache = {};
+async function actStart(id) {
+  if (id in startCache) return startCache[id];
+  let p = null;
+  try {
+    const st = await icuAct(encodeURIComponent(id) + '/streams.json?types=latlng');
+    const s0 = (st || []).find(x => x.type === 'latlng');
+    if (s0 && Array.isArray(s0.data)) {
+      for (let i = 0; i < s0.data.length && !p; i++) {
+        const v = s0.data[i], w = Array.isArray(s0.data2) ? s0.data2[i] : null;
+        if (Array.isArray(v) && v.length === 2 && v[0] && v[1]) p = [+v[0], +v[1]];          // [lat, lng] per punto
+        else if (v != null && w != null && +v && +w) p = [+v, +w];                            // latitudini in data, longitudini in data2
+      }
+    }
+  } catch (e) { /* traccia non disponibile */ }
+  return startCache[id] = p;
+}
 async function compareData(id) {
   const c = cmpCandidates(id); if (!c || !c.kind) return c;
+  // stesso percorso: se c'è la traccia GPS, si scartano le uscite partite a più di 1,5 km da questa
+  if (c.kind === 'percorso') {
+    const p0 = await actStart(c.me.a.id);
+    if (p0) {
+      const keep = [];
+      for (const r of c.prev) { const q = await actStart(r.a.id); if (!q || kmDist(p0, q) <= 1.5) keep.push(Object.assign(r, { gps: !!q })); }
+      c.prev = keep; c.gps = keep.some(r => r.gps);
+      if (!keep.length) return { kind: null, me: c.me, prev: [] };
+      c.label = 'Stesso percorso' + (c.gps ? ' (distanza, dislivello e partenza)' : ' (riconosciuto da distanza e dislivello)') + ': ' + n1(c.me.a.km) + ' km, ' + (c.me.a.up != null ? c.me.a.up + ' m' : '');
+    }
+  }
   const rows = [];
   for (const r of [c.me].concat(c.prev)) { try { rows.push(Object.assign({ d: r.d, me: r === c.me }, await cmpDetail(r.a.id))); } catch (e) { rows.push({ d: r.d, me: r === c.me, err: e.status || 'rete' }); } }
   return Object.assign(c, { rows });
