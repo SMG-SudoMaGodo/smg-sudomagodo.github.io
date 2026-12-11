@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.60';
+const APP_V = '1.61';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1191,7 +1191,7 @@ const aiSetKey = k => { try { k ? localStorage.setItem(AIK, k) : localStorage.re
 const coachSt = () => (S.coach = S.coach || { model: 'sonnet', auto: true, a: {}, m: {}, qa: [] });
 const coachOn = () => !!aiKey();
 const coachBusy = new Set();
-const COACH_V = 18;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
+const COACH_V = 19;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
 
 const COACH_SYS = `Sei il coach di Fabrizio dentro SMG – SudoMaGodo, la sua app personale di allenamento (bici da strada, MTB/gravel, rulli Tacx con MyWhoosh, corsa). Rispondi sempre in italiano, con tono diretto, concreto e amichevole, come un allenatore che lo conosce. Dai del tu.
 
@@ -1222,6 +1222,7 @@ Affidabilità, regole che non puoi violare:
 - Blocchi rilevati da Intervals: li individua Intervals in automatico e non sempre coincidono con la seduta prevista. Può unire due passi in un solo blocco (es. la partenza forte da 1′ dentro il blocco da 8′, che diventa di circa 9′) o spezzarne uno in due. Abbina i blocchi alla seduta prevista con il minuto di inizio di ciascuno ("dal min") e la sequenza prevista minuto per minuto. Quando un blocco ne contiene due, dillo con soggetto esplicito ("Intervals ha unito la partenza forte al blocco di soglia") e ricorda che i suoi watt medi mescolano i due passi, quindi non sono i watt della soglia. Non scrivere mai frasi con soggetto sottinteso o ambiguo ("li ha sommati"): chi legge deve capire subito chi ha fatto cosa. Se l'abbinamento non è chiaro, dillo invece di indovinare.
 - Deriva cardiaca (decoupling) di Intervals: è calcolata sull'intera attività confrontando la prima e la seconda metà, quindi ha senso solo su sforzi costanti (fondo lungo). Sulle sedute a intervalli NON citarla e non inventare spiegazioni sul perché è alta o bassa: per capire la fatica guarda la FC a parità di watt tra un blocco di lavoro e l'altro.
 - Se un dato non si può interpretare con certezza, dillo in una frase invece di proporre una spiegazione.
+- Watt nella corsa: sono la potenza di corsa stimata dal Fenix 8 (Garmin Running Power, misurata al polso, comprende anche il vento). È un dato vero, non un errore, ma è su una scala diversa dai watt della bici e non c'è ancora una soglia di corsa affidabile: l'FTP di corsa su Intervals è vecchia, si rifà dopo il test di corsa di gennaio. Quindi non giudicare l'intensità della corsa dai watt (lo fai dalla FC) e non confrontarli con la bici o con le zone. Puoi usarli solo per confronti tra corse simili, sullo stesso percorso, ad esempio watt a parità di FC. Non dire mai che la corsa "non ha potenza" o che i watt non hanno senso.
 - Nella fase 2 della corsa si corre facile: se la FC di una corsa va oltre il tetto del fondo (circa 89% della soglia di corsa) per più di qualche minuto, dillo con i numeri, senza drammi, anche quando la corsa l'ha scelta lui con "Decido io".
 - Due sedute chiave (o dure) in due giorni di fila non le propone SMG. Se nei prossimi giorni vedi una chiave il giorno dopo una seduta dura già fatta, non avallarla: segnala che sembra un errore del motore e suggerisci fondo o corsa facile al suo posto.
 - Martedì e giovedì sono i suoi giorni di riposo fissi (vedi "Settimana tipo"). Non proporre mai di allenarsi, correre o spostare sedute su un giorno di riposo: solo lui, in casi particolarmente favorevoli, può decidere di spostarli.
@@ -1377,7 +1378,7 @@ async function coachActDetail(acts, pl) {
     const r = v => v == null || v === '' ? null : Math.round(+v);
     const sum = [
       'durata ' + hms(x.moving_time || x.elapsed_time),
-      r(x.icu_average_watts || x.average_watts) != null ? 'potenza media ' + r(x.icu_average_watts || x.average_watts) + ' W' : '',
+      r(x.icu_average_watts || x.average_watts) != null ? (a.sport === 'run' ? 'potenza di corsa stimata dal Fenix (non confrontabile con la bici, nessuna soglia di corsa aggiornata) media ' : 'potenza media ') + r(x.icu_average_watts || x.average_watts) + ' W' : '',
       r(x.icu_weighted_avg_watts || x.weighted_average_watts) != null ? 'NP ' + r(x.icu_weighted_avg_watts || x.weighted_average_watts) + ' W' : '',
       x.icu_intensity ? 'IF ' + (x.icu_intensity > 3 ? x.icu_intensity / 100 : x.icu_intensity).toFixed(2) : '',
       r(x.average_heartrate) != null ? 'FC media ' + r(x.average_heartrate) : '', r(x.max_heartrate) != null ? 'FC max ' + r(x.max_heartrate) : '',
