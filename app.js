@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.66';
+const APP_V = '1.67';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1048,6 +1048,7 @@ async function openActSheet(id) {
   const cad = get('cadence'), cadF = cad && foot ? cad.map(c => c ? c * cadK : null) : cad;
   // traccia GPS e profilo altimetrico in base ai km (uscite all'aperto e corse con GPS)
   const geo = geoFromStreams(st);
+  if (geo && a.total_elevation_gain > 0) geo.gain = Math.round(a.total_elevation_gain);   // stesso dislivello del riquadro (quello di Intervals)
   const charts = (vel ? streamSVG(vel, '#2DB4F2', 'Passo', '', paceTxt, 'più veloce') : '') + streamSVG(get('watts'), '#FFC940', 'Potenza', ' W') + streamSVG(get('heartrate'), '#FF6A8E', 'Frequenza cardiaca', ' bpm') +
     (geo && geo.prof ? '' : streamSVG(get('altitude'), '#7BD88F', 'Altitudine', ' m')) + streamSVG(cadF, '#3FD4FF', 'Cadenza', foot ? ' passi/min' : ' rpm');
   let zones = '';
