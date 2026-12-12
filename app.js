@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.70';
+const APP_V = '1.71';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -50,6 +50,7 @@ const I = {
   left: '<path d="m15 18-6-6 6-6"/>',
   right: '<path d="m9 18 6-6-6-6"/>',
   flag: '<path d="M4 22V4M4 4h13l-2 4 2 4H4"/>',
+  batt: '<rect x="2" y="7" width="18" height="10" rx="2"/><path d="M22 11v2M6 10v4"/>',
   key: '<path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/>',
   moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
   link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
@@ -348,6 +349,7 @@ async function icuSync(quiet) {
     });
     S.icu.last = Date.now(); save();
     refreshToday(false);
+    setTimeout(stagesBatteryCheck, 1500);
     if (!quiet) toast(changedMsg || 'Dati aggiornati da Intervals.icu');
   } catch (e) {
     S.icu.diag = Object.assign({}, S.icu.diag, { err: e.status ? 'errore ' + e.status : 'rete non raggiungibile' }); save();
@@ -803,6 +805,80 @@ async function icuAct(path) {
   const r = await fetch('https://intervals.icu/api/v1/activity/' + path, { headers: { Authorization: 'Basic ' + btoa('API_KEY:' + S.icu.key.trim()) } });
   if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
   return r.json();
+}
+/* ---------- Batteria degli Stages dal file originale dell'attività (FIT del Fenix conservato da Intervals) ---------- */
+// Il Fenix scrive nei messaggi device_info (globale 23) la tensione della pila di ogni sensore all'inizio e alla fine.
+// Gli Stages a due lati trasmettono come un solo sensore (il principale): la pila dell'altro lato nel file non c'è.
+async function icuFile(id) {
+  const r = await fetch('https://intervals.icu/api/v1/activity/' + encodeURIComponent(id) + '/file', { headers: { Authorization: 'Basic ' + btoa('API_KEY:' + S.icu.key.trim()) } });
+  if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+  let buf = new Uint8Array(await r.arrayBuffer());
+  if (buf[0] === 0x1f && buf[1] === 0x8b && typeof DecompressionStream === 'function')   // gzip
+    buf = new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+  return buf;
+}
+// lettore FIT minimo: restituisce i messaggi device_info dei misuratori di potenza con tensione e stato della pila
+function fitPowerBatteries(b) {
+  if (!b || b.length < 14) return [];
+  const hs = b[0], size = b[4] | b[5] << 8 | b[6] << 16 | b[7] << 24;
+  if (String.fromCharCode(b[8], b[9], b[10], b[11]) !== '.FIT') return [];
+  const end = Math.min(b.length, hs + size), defs = {}, out = [];
+  let i = hs;
+  const rd = (o, n, big) => { let v = 0; for (let k = 0; k < n; k++) v = v * 256 + b[o + (big ? k : n - 1 - k)]; return v; };
+  while (i < end) {
+    const h = b[i++];
+    if (h & 0x80) {                                   // intestazione con timestamp compresso: messaggio di dati
+      const d = defs[(h >> 5) & 3]; if (!d) break; i += d.len; continue;
+    }
+    const loc = h & 0x0f;
+    if (h & 0x40) {                                   // definizione
+      const big = b[i + 1] === 1, glob = rd(i + 2, 2, big), nf = b[i + 4]; i += 5;
+      const f = []; let len = 0;
+      for (let k = 0; k < nf; k++) { f.push({ n: b[i], s: b[i + 1], o: len }); len += b[i + 1]; i += 3; }
+      if (h & 0x20) { const nd = b[i++]; for (let k = 0; k < nd; k++) { len += b[i + 1]; i += 3; } }
+      defs[loc] = { big, glob, f, len };
+    } else {                                          // dati
+      const d = defs[loc]; if (!d) break;
+      if (d.glob === 23) {
+        const get = (n, sz) => { const x = d.f.find(y => y.n === n && y.s === sz); return x ? rd(i + x.o, sz, d.big) : null; };
+        const manu = get(2, 2), type = get(1, 1), v = get(10, 2), st = get(11, 1), ts = get(253, 4);
+        const invalidV = v == null || v === 0xffff, invalidSt = st == null || st === 0xff;
+        if ((type === 11 || manu === 69) && !(invalidV && invalidSt))   // 11 = bike_power (ANT+), 69 = Stages Cycling
+          out.push({ v: invalidV ? null : Math.round(v / 256 * 100) / 100, st: invalidSt ? null : st, ts, stages: manu === 69 });
+      }
+      i += d.len;
+    }
+  }
+  return out;
+}
+const BAT_ST = { 1: 'nuova', 2: 'buona', 3: 'ok', 4: 'bassa', 5: 'critica' };
+// livello di attenzione della pila CR2032: nuova ~3,0 V; sotto 2,7 V conviene cambiarla presto, sotto 2,6 V o con stato "bassa"/"critica" va cambiata
+const batLevel = x => !x ? null : (x.st >= 4 || (x.v != null && x.v < 2.6)) ? 'cambia' : (x.v != null && x.v < 2.7) ? 'presto' : 'ok';
+// dopo la sincronizzazione: controlla l'ultima uscita in bici con potenza non ancora letta (una sola richiesta alla volta)
+async function stagesBatteryCheck() {
+  if (!icuOn()) return;
+  const sb = S.stagesBat = S.stagesBat || { hist: [], seen: [] };
+  const cand = Object.keys(S.activities || {}).sort().reverse().slice(0, 21).flatMap(d => (S.activities[d] || []).map(a => ({ d, a })))
+    .filter(x => x.a.watts && ['indoor', 'road', 'mtb', 'other'].includes(x.a.sport) && x.a.id && !sb.seen.includes(x.a.id));
+  if (!cand.length) return;
+  const { d, a } = cand[0];
+  sb.seen = [a.id].concat(sb.seen).slice(0, 60);
+  try {
+    const bats = fitPowerBatteries(await icuFile(a.id)).filter(x => x.v != null || x.st != null);
+    if (!bats.length) { save(); return; }
+    const vs = bats.map(x => x.v).filter(v => v != null), sts = bats.map(x => x.st).filter(v => v != null);
+    const rec = { d, id: a.id, v: vs.length ? Math.min(...vs) : null, vEnd: vs.length ? vs[vs.length - 1] : null, st: sts.length ? Math.max(...sts) : null };
+    sb.hist = [rec].concat(sb.hist.filter(h => h.id !== a.id)).sort((x, y) => y.d.localeCompare(x.d)).slice(0, 12);
+    sb.last = sb.hist[0]; save(); render();
+  } catch (e) { save(); /* file non disponibile: si riprova con l'uscita successiva */ }
+}
+function stagesBatHTML(compact) {
+  const x = S.stagesBat && S.stagesBat.last, lv = batLevel(x);
+  if (!x || (compact && lv === 'ok')) return '';
+  const vTxt = x.v != null ? x.v.toFixed(2).replace('.', ',') + ' V' : '', stTxt = x.st ? 'stato ' + (BAT_ST[x.st] || x.st) : '';
+  const msg = lv === 'cambia' ? 'Pila degli Stages da cambiare' : lv === 'presto' ? 'Pila degli Stages quasi scarica: meglio cambiarla presto' : 'Pila degli Stages a posto';
+  return '<div class="keynote">' + ico('batt') + '<div><b>' + msg + '</b><br>Ultima lettura il ' + shortDate(x.d) + ': ' + [vTxt, stTxt].filter(Boolean).join(', ') +
+    '. Una CR2032 nuova ha circa 3 V. Il Fenix legge solo la pila del trasmettitore principale degli Stages: quando la cambi, cambia anche quella dell\'altro lato.</div></div>';
 }
 const hms = s => { s = Math.round(s || 0); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return h ? h + 'h' + String(m).padStart(2, '0') : m + "'" + String(x).padStart(2, '0') + '"'; };
 const n1 = v => String(Math.round(v * 10) / 10).replace('.', ',');
@@ -1687,6 +1763,7 @@ function renderOggi() {
   else if (recapDue()) h += recapHTML();
   else if (backupDue()) h += backupHTML();
   h += weatherHTML(d);
+  h += stagesBatHTML(true);
   if (!p.rest || !p.redRest) h += (rd && !editCI) ? lightHTML(rd) : checkinHTML(d);
   else h += lightHTML(rd);
   if (!p.free && (!p.rest || p.redRest) && p.status === 'planned' && p.newLight && p.newLight !== p.keptLight) h += staleHTML(p);
@@ -2010,6 +2087,10 @@ function renderProfilo() {
     '<div class="set"><div class="l"><b>Massimo sui rulli nei giorni lunghi</b><small>Quando piove o è buio nei giorni lunghi: sedute medie varie, non fondo</small></div><div class="v"><select id="pIndoorMaxL">' +
     [70, 75, 90, 105, 120].map(m => '<option value="' + m + '"' + ((P.indoorMaxLong || 90) === m ? ' selected' : '') + '>' + fmtMin(m) + '</option>').join('') + '</select></div></div>' +
     '<div class="set"><div class="l"><b>Tacx e Stages</b><small>' + esc(tacxText(P.ftp) || 'Confronta una volta i watt medi di una seduta su MyWhoosh e sul Fenix') + '</small></div><button class="btn sm" id="pTacx">' + (P.tacx ? 'Rifai' : 'Confronta') + '</button></div>' +
+    '<div class="set"><div class="l"><b>Pila degli Stages</b><small>' + (() => { const x = S.stagesBat && S.stagesBat.last, lv = batLevel(x);
+      if (!x) return 'Nessuna lettura ancora: SMG la prende dal file della prossima uscita in bici con il Fenix.';
+      return (lv === 'cambia' ? 'Da cambiare' : lv === 'presto' ? 'Quasi scarica, meglio cambiarla presto' : 'A posto') + ' · ' + shortDate(x.d) + ': ' + (x.v != null ? x.v.toFixed(2).replace('.', ',') + ' V' : '') + (x.st ? ' (' + (BAT_ST[x.st] || x.st) + ')' : '') +
+        ((S.stagesBat.hist || []).length > 1 ? ' · prima: ' + S.stagesBat.hist.slice(1, 4).map(h => (h.v != null ? h.v.toFixed(2).replace('.', ',') : '–')).join(', ') + ' V' : ''); })() + '</small></div></div>' +
     '<div class="set"><div class="l"><b>Cadenza come fascia</b><small>' + (P.cadRange ? 'Acceso: la fascia (es. 50–60 rpm) la mostra solo il Fenix; MyWhoosh non la legge e resta senza obiettivo di cadenza.' : 'Spento: a MyWhoosh e al Fenix arriva il valore centrale (es. 55 rpm). Acceso: la fascia intera, ma la legge solo il Fenix, non MyWhoosh.') + '</small></div>' + sw('pCadR', !!P.cadRange) + '</div></div>';
 
   const st = S.icu.ok ? '<div class="status ok"><i></i>Collegato' + (S.icu.name ? ' · ' + esc(S.icu.name) : '') + '</div>' : S.icu.key ? '<div class="status err"><i></i>Non collegato</div>' : '<div class="status"><i></i>Non collegato</div>';
@@ -2185,6 +2266,7 @@ const GUIDE = [
     <li>FTP, FC e passo di soglia SMG li legge da Intervals: <b>si cambiano lì</b> (e se vuoi anche su Garmin, per le zone dell'orologio).</li></ul>`],
   ['indoor', 'Rulli e potenza', `<ul><li><b>Su MyWhoosh</b> il Tacx è l'unico misuratore e comanda l'ERG. Gli Stages non si collegano a MyWhoosh: restano solo sul <b>Fenix</b>, che registra la stessa seduta. Sul Fenix puoi avviare anche la seduta SMG (stessa durata, passi automatici, autovalutazione a fine allenamento): fai partire insieme Fenix e MyWhoosh e spegni sul Fenix gli avvisi di obiettivo, perché con Tacx e Stages che leggono diverso suonerebbero di continuo. Sul Fenix non abbinare il Tacx come rullo o come potenza. Su Intervals tieni solo l'attività del Fenix (l'importazione da MyWhoosh è disattivata); su Strava tieni quella di MyWhoosh, per il dislivello virtuale.</li>
     <li><b>Prima di ogni seduta</b> azzera gli Stages dal Fenix (Calibra, pedivella ferma in verticale). Ogni tanto calibra anche il Tacx dall'app Tacx.</li>
+    <li><b>Pila degli Stages</b>: dopo ogni uscita in bici con il Fenix, SMG scarica da Intervals il file originale e legge la tensione della pila che il Fenix registra all'inizio e alla fine. Una CR2032 nuova ha circa 3 V: sotto 2,7 V in Oggi compare l'avviso "meglio cambiarla presto", sotto 2,6 V (o se lo stato è "bassa") "da cambiare". La lettura sta anche nel Profilo, sotto Tacx e Stages. Il Fenix vede solo il trasmettitore principale degli Stages, quindi la pila dell'altro lato non si legge: quando cambi una pila, cambia anche l'altra. Le soglie sono indicative: con le pile che calano, la trasmissione può cadere anche prima che lo stato diventi "bassa" (12/12: segnale perso per 57″ e 36″ con 2,69 V e stato "ok").</li>
     <li><b>Confronto Tacx / Stages</b>, una volta sola (Profilo → <b>Tacx e Stages</b>): dopo una seduta regolare scrivi i watt medi letti su MyWhoosh e sul Fenix. Entro il 3% non serve niente. Oltre, SMG ti dice quale FTP impostare su MyWhoosh (FTP × watt Tacx ÷ watt Stages), così in ERG pedali ai watt giusti; su Intervals e Garmin resta l'FTP vera. Rifallo solo se cambi qualcosa (batteria degli Stages, aggiornamento del Tacx).</li>
     <li><b>Test FTP</b>: ERG acceso per riscaldamento, allunghi e defaticamento; spento solo per i 20 minuti, in cui regoli lo sforzo con i rapporti guardando i watt sul Fenix. Fenix e MyWhoosh partono insieme e restano attivi tutti e due per tutta la seduta: MyWhoosh comanda il Tacx, il Fenix registra gli Stages e il risultato sono i suoi watt. Scegli un percorso piatto su MyWhoosh. Il Lap del Fenix parte da solo all'inizio dei 20 minuti. I test di Garmin e MyWhoosh hanno protocolli diversi: per confrontare i risultati nel tempo usa sempre quello di SMG.</li></ul>`],
   ['user', 'Profilo', `<ul><li><b>Test FTP</b>: vedi quando arriva il prossimo; <b>Anticipa</b> lo fa proporre al primo giorno verde di qualità. Dopo il test non devi scrivere niente: quando l'attività del Fenix arriva su Intervals, SMG trova da sola i 20 minuti con la potenza media più alta (dagli Stages), ti mostra potenza e FC medie e ti <b>chiede se aggiornare l'FTP</b> (95% della potenza). Puoi correggere i valori, confermare (FTP e FC di soglia vanno anche su Intervals.icu; ti ricorda di aggiornare MyWhoosh e Garmin Connect) oppure tenere l'FTP attuale. Se l'attività non si legge, <b>Inserisci risultato</b> funziona anche a mano, coi valori del Lap del Fenix. Se cambi l'FTP direttamente su Intervals, SMG lo prende come nuovo test.</li>
