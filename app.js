@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.71';
+const APP_V = '1.72';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1473,13 +1473,13 @@ function welcomeHTML() {
 /* La chiave sta solo in questo telefono, fuori dallo stato e dai backup. */
 /* ------------------------------------------------------------------ */
 const AIK = 'smg-ai-key';
-const AI_MODELS = { sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5' };
+const AI_MODELS = { sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5', opus: 'claude-opus-5-5' };
 const aiKey = () => { try { return localStorage.getItem(AIK) || ''; } catch (e) { return ''; } };
 const aiSetKey = k => { try { k ? localStorage.setItem(AIK, k) : localStorage.removeItem(AIK); } catch (e) {} };
 const coachSt = () => (S.coach = S.coach || { model: 'sonnet', auto: true, a: {}, m: {}, qa: [] });
 const coachOn = () => !!aiKey();
 const coachBusy = new Set();
-const COACH_V = 24;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
+const COACH_V = 25;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
 
 const COACH_SYS = `Sei il coach di Fabrizio dentro SMG – SudoMaGodo, la sua app personale di allenamento (bici da strada, MTB/gravel, rulli Tacx con MyWhoosh, corsa). Rispondi sempre in italiano, con tono diretto, concreto e amichevole, come un allenatore che lo conosce. Dai del tu.
 
@@ -1498,6 +1498,7 @@ Percorsi quasi sempre collinari: in salita conta la FC, non il passo. La FC di s
 
 Affidabilità, regole che non puoi violare:
 - Collaborazione: Fabrizio vuole un supporto utile per migliorare, non avere sempre ragione. Se dai dati emerge che sta sbagliando qualcosa (per esempio va troppo forte nei giorni di fondo, accorcia o salta le sedute chiave, cambia spesso la seduta proposta, trascura recupero o sonno), diglielo con franchezza e con i numeri, e proponi cosa fare. Non dargli ragione per compiacerlo; ma una critica vale solo se è basata sui dati, mai inventata.
+- FATTI VERIFICATI DA SMG: quando ci sono, sono calcolati nel codice sui dati al secondo e hanno la precedenza sui blocchi rilevati da Intervals e sui tuoi calcoli. Usali, citali, non contraddirli.
 - REGOLA PRINCIPALE, prima di tutte: non inventare mai. Ogni numero, giorno, seduta o spiegazione che scrivi deve venire dai dati che ricevi o dalle regole qui sopra. Se qualcosa non è chiaro, non è nei dati o ha più spiegazioni possibili, scrivi chiaramente "non lo so" o "dai dati non si capisce" e, se serve, cosa servirebbe per capirlo. Fabrizio preferisce una risposta più corta e onesta a una completa ma inventata.
 - Usa solo i dati che ti vengono dati. Le sedute dei prossimi giorni sono SOLO quelle dell'elenco "Prossimi giorni": non inventarne altre e non dire che un giorno c'è bici o corsa se l'elenco dice riposo.
 - Per contare le corse usa il conteggio per settimana (lunedì-domenica) che ti viene dato, non finestre mobili.
@@ -1568,22 +1569,23 @@ function coachCtx(d) {
 // i modelli recenti possono "ragionare" prima di rispondere: per il coach il ragionamento esteso è spento
 // (risposte brevi, costo basso); se il modello non accetta di spegnerlo, si riprova lasciandogli più spazio
 let aiNoThinkOff = false;
-async function aiAsk(user, maxTok) {
-  try { return await aiCall(user, maxTok, !aiNoThinkOff); }
+async function aiAsk(user, maxTok, opt) {
+  try { return await aiCall(user, maxTok, !aiNoThinkOff, opt); }
   catch (e) {
-    if (e.status === 400 && /thinking/i.test(e.message) && !aiNoThinkOff) { aiNoThinkOff = true; return aiCall(user, maxTok, false); }
-    if (e.status === 'empty' && /max_tokens/.test(e.message)) return aiCall(user, (maxTok || 500) + 3000, !aiNoThinkOff);
+    if (e.status === 400 && /thinking/i.test(e.message) && !aiNoThinkOff) { aiNoThinkOff = true; return aiCall(user, maxTok, false, opt); }
+    if (e.status === 'empty' && /max_tokens/.test(e.message)) return aiCall(user, (maxTok || 500) + 3000, !aiNoThinkOff, opt);
     throw e;
   }
 }
-async function aiCall(user, maxTok, thinkOff) {
+async function aiCall(user, maxTok, thinkOff, opt) {
+  opt = opt || {};
   // limite di 60 secondi: se la rete o il servizio si bloccano, niente rotellina infinita
   const ac = typeof AbortController !== 'undefined' ? new AbortController() : null; const tm = ac ? setTimeout(() => ac.abort(), 60000) : 0;
   let r;
   try { r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST', signal: ac ? ac.signal : undefined,
     headers: { 'content-type': 'application/json', 'x-api-key': aiKey(), 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-    body: JSON.stringify(Object.assign({ model: AI_MODELS[coachSt().model] || AI_MODELS.sonnet, max_tokens: Math.max(maxTok || 500, thinkOff ? 0 : 2500), system: COACH_SYS, messages: [{ role: 'user', content: user }] }, thinkOff ? { thinking: { type: 'disabled' }, temperature: 0.3 } : {}))
+    body: JSON.stringify(Object.assign({ model: opt.model || AI_MODELS[coachSt().model] || AI_MODELS.sonnet, max_tokens: Math.max(maxTok || 500, thinkOff ? 0 : 2500), system: opt.system || COACH_SYS, messages: [{ role: 'user', content: user }] }, thinkOff ? { thinking: { type: 'disabled' }, temperature: 0.3 } : {}))
   }); } catch (e) { clearTimeout(tm); const x = new Error(e && e.name === 'AbortError' ? 'timeout' : 'rete'); x.status = e && e.name === 'AbortError' ? 'timeout' : 0; throw x; }
   clearTimeout(tm);
   if (!r.ok) { let m = ''; try { m = ((await r.json()).error || {}).message || ''; } catch (e) {} const e = new Error(m || 'HTTP ' + r.status); e.status = r.status; throw e; }
@@ -1591,6 +1593,32 @@ async function aiCall(user, maxTok, thinkOff) {
   const t = (j.content || []).filter(c => c && c.type === 'text' && c.text).map(c => c.text).join('\n').trim();
   if (!t) { const x = new Error('vuota: ' + (j.stop_reason || '?') + ' / ' + (j.content || []).map(c => c && c.type).join(',')); x.status = 'empty'; throw x; }
   return t;
+}
+// Controllo automatico di ogni risposta del coach (dicembre 2026): un secondo modello, economico, confronta la bozza con i dati
+// e con le regole; se trova contraddizioni, la bozza viene riscritta una volta sola con l'elenco dei problemi.
+const VERIFY_SYS = `Sei un revisore severo e preciso. Ricevi i DATI che il coach di Fabrizio ha avuto a disposizione, le REGOLE del coach e una BOZZA di risposta.
+Il tuo unico compito: trovare nella bozza le affermazioni che contraddicono i dati o le regole, oppure che non si possono ricavare dai dati (inventate).
+Controlla in particolare: date e giorni della settimana; sedute di oggi e dei prossimi giorni (devono essere quelle dell'elenco "Prossimi giorni secondo SMG"); numeri citati (watt, FC, minuti, conteggio delle corse); chi ha scelto la seduta (SMG o "Decido io"); regole del piano di corsa e del semaforo; ragionamenti rovesciati (es. tratti sopra soglia che "abbassano" una media); FATTI VERIFICATI DA SMG ignorati o contraddetti.
+Non segnalare questioni di stile, consigli ragionevoli o cose che i dati confermano. Nel dubbio, non segnalare.
+Rispondi SOLO con JSON valido, senza altro testo: {"problemi": ["frase breve e precisa per ogni problema"]}. Se non trovi problemi: {"problemi": []}.`;
+async function coachChecked(ctx, ask, maxTok) {
+  const draft = await aiAsk(ctx + '\n\n' + ask, maxTok);
+  let probs = [];
+  try {
+    const v = await aiAsk('REGOLE DEL COACH:\n' + COACH_SYS + '\n\n=== DATI ===\n' + ctx + '\n\n=== RICHIESTA AL COACH ===\n' + ask + '\n\n=== BOZZA ===\n' + draft, 400, { model: AI_MODELS.haiku, system: VERIFY_SYS });
+    const m = v.match(/\{[\s\S]*\}/); probs = m ? (JSON.parse(m[0]).problemi || []).filter(x => typeof x === 'string' && x.trim()).slice(0, 6) : [];
+  } catch (e) { return { t: draft, chk: 'na' }; }      // verifica non riuscita: resta la bozza, segnata come non controllata
+  if (!probs.length) return { t: draft, chk: 'ok' };
+  try {
+    const t2 = await aiAsk(ctx + '\n\n' + ask + '\n\nATTENZIONE: una verifica automatica ha trovato questi problemi nella tua prima bozza:\n- ' + probs.join('\n- ') +
+      '\n\nPrima bozza:\n' + draft + '\n\nRiscrivi la risposta correggendo questi problemi, sempre solo con i dati che hai. Se un punto non si può sapere dai dati, dillo. Non citare la verifica.', maxTok);
+    return { t: t2, chk: 'fixed', probs };
+  } catch (e) { return { t: draft, chk: 'na', probs }; }
+}
+// errori segnalati da Fabrizio sui commenti: entrano nel contesto del coach (da non ripetere) e restano nel backup
+function coachErrCtx() {
+  const E2 = (coachSt().err || []).slice(-8);
+  return E2.length ? '\n\nERRORI GIÀ SEGNALATI DA FABRIZIO NEI TUOI COMMENTI (non ripeterli):\n' + E2.map(e => '- ' + e.d + ': "' + e.note + '"').join('\n') : '';
 }
 // freno ai consumi: al massimo 2 tentativi automatici per ogni commento in una sessione dell'app
 const coachTries = {};
@@ -1622,21 +1650,44 @@ function coachActDay(d) {
 }
 function coachMornKey(d) { const c = S.checkins[d] || {}; return c.snap && (c.pain || c.note) ? COACH_V + ':' + d + ':' + (c.pain ? 1 : 0) + ':' + (c.note || '') : null; }
 
+// correzione richiesta da Fabrizio per il prossimo commento di quel tipo ('m' check-in, 'a' attività)
+let coachFix = {};
+const coachFixAsk = k => coachFix[k] ? '\n\nFabrizio ha segnalato un errore nella tua risposta precedente: "' + coachFix[k].note + '". Risposta precedente:\n' + coachFix[k].text + '\nRiscrivila correggendo l\'errore.' : '';
+const coachFixDone = k => { delete coachFix[k]; };
+const coachChk = x => x && x.t ? '<div class="cfoot"><span>' + (x.chk === 'ok' ? '✓ controllato sui dati' : x.chk === 'fixed' ? '✓ corretto dopo il controllo automatico' : 'controllo non riuscito') + '</span>' : '';
+function coachReport(d, kind) {
+  const C = coachSt(), ad = coachActDay(d);
+  const cur = kind === 'm' ? C.m[d] : kind === 'a' ? (ad && C.a[ad.id]) : (C.qa || []).slice(-1)[0];
+  if (!cur || !cur.t) return;
+  openSheet('<div class="d mut" style="font-size:14px;font-weight:600;margin:0 2px 10px">Segnala un errore del coach</div>' +
+    '<p class="mut" style="font-size:13px;margin:0 2px 8px">Scrivi in poche parole cosa non va (es. "domani è giovedì, riposo", "le corse della settimana sono 2"). Il commento viene rifatto tenendone conto, e il coach non ripeterà lo stesso errore.</p>' +
+    '<textarea id="cErrTxt" rows="3" maxlength="300" style="width:100%;box-sizing:border-box;border-radius:12px;padding:10px;font:inherit;background:rgba(255,255,255,.06);color:inherit;border:1px solid rgba(255,255,255,.15)"></textarea>' +
+    '<button class="btn hot full" id="cErrGo" style="margin-top:10px">Invia e rifai il commento</button>', () => {
+      document.getElementById('cErrGo').onclick = () => {
+        const note = document.getElementById('cErrTxt').value.trim(); if (!note) return;
+        C.err = (C.err || []).concat({ at: Date.now(), d, kind, note, text: cur.t.slice(0, 900) }).slice(-30);
+        if (kind === 'q') { const q = cur.q; save(); closeSheet(); const inp = document.getElementById('cQ'); if (inp) { inp.value = q + ' (correggi: ' + note + ')'; (document.getElementById('cGo') || {}).click && document.getElementById('cGo').click(); } return; }
+        coachFix[kind] = { note, text: cur.t };
+        if (kind === 'm') delete C.m[d]; else if (ad) C.a[ad.id] = { force: 1 };
+        save(); closeSheet(); coachRedraw(d); coachFill(d, true);
+      };
+    });
+}
 function coachHTML(d) {
   if (!coachOn()) return '';
   const C = coachSt(), parts = [];
   const mk = coachMornKey(d);
-  if (mk) { const m = C.m[d]; parts.push('<div class="cblk"><small>Il check-in di oggi</small>' + (m && m.k === mk && m.t ? coachTxt(m.t) : m && m.k === mk && cErr(m) ? '<p class="mut">' + esc(m.err) + ' <button class="lnk" data-cretry="m">Riprova</button></p>' : '<p class="mut">' + ico('sync', 'spin') + ' Il coach sta leggendo il check-in…</p>') + '</div>'); }
+  if (mk) { const m = C.m[d]; parts.push('<div class="cblk"><small>Il check-in di oggi</small>' + (m && m.k === mk && m.t ? coachTxt(m.t) + coachChk(m) + '<button class="lnk" data-cerr="m">Segnala errore</button></div>' : m && m.k === mk && cErr(m) ? '<p class="mut">' + esc(m.err) + ' <button class="lnk" data-cretry="m">Riprova</button></p>' : '<p class="mut">' + ico('sync', 'spin') + ' Il coach sta leggendo il check-in…</p>') + '</div>'); }
   const ad = coachActDay(d);
   if (ad) {
     const a = C.a[ad.id], lab = ad.day === d ? 'Com\'è andata oggi' : 'Com\'è andata ieri';
-    if (a && a.t) parts.push('<div class="cblk"><small>' + lab + '</small>' + coachTxt(a.t) + '</div>');
+    if (a && a.t) parts.push('<div class="cblk"><small>' + lab + '</small>' + coachTxt(a.t) + coachChk(a) + '<button class="lnk" data-cerr="a">Segnala errore</button></div></div>');
     else if (cErr(a)) parts.push('<div class="cblk"><small>' + lab + '</small><p class="mut">' + esc(a.err) + ' <button class="lnk" data-cretry="a">Riprova</button></p></div>');
     else if (C.auto !== false && (coachBusy.has('a') || (coachTries['a:' + ad.id] || 0) < 2)) parts.push('<div class="cblk"><small>' + lab + '</small><p class="mut">' + ico('sync', 'spin') + ' Il coach sta guardando l\'attività…</p></div>');
     else parts.push('<div class="cblk"><small>' + lab + '</small><button class="btn sm" data-cretry="a">Chiedi il commento</button></div>');
   }
   const last = (C.qa || []).slice(-1)[0];
-  if (last && Date.now() - last.at < 3 * 86400e3) parts.push('<div class="cblk"><small>Hai chiesto: ' + esc(last.q) + '</small>' + (last.t ? coachTxt(last.t) : '<p class="mut">' + (last.err ? esc(last.err) : ico('sync', 'spin') + ' Il coach ci sta pensando…') + '</p>') + '</div>');
+  if (last && Date.now() - last.at < 3 * 86400e3) parts.push('<div class="cblk"><small>Hai chiesto: ' + esc(last.q) + '</small>' + (last.t ? coachTxt(last.t) + coachChk(last) + '<button class="lnk" data-cerr="q">Segnala errore</button></div>' : '<p class="mut">' + (last.err ? esc(last.err) : ico('sync', 'spin') + ' Il coach ci sta pensando…') + '</p>') + '</div>');
   return '<div class="card coach" id="coachCard"><h3>' + ico('coach') + 'Il coach</h3>' + (parts.join('') || '<p class="mut" style="font-size:13px;margin:0 0 10px">Qui il coach commenta le tue attività e, se nel check-in segnali un dolore o scrivi una nota, ti dice come regolarti. Puoi anche fargli una domanda.</p>') +
     '<div class="cask"><input id="cQ" placeholder="Chiedi al coach…" maxlength="300" autocomplete="off"><button class="btn hot sm" id="cGo" aria-label="Invia">' + ico('send') + '</button></div></div>';
 }
@@ -1647,10 +1698,11 @@ function coachBind(d) {
     const q = inp.value.trim(); if (!q) return; if (coachBusy.has('q')) return;
     const C = coachSt(); const it = { q, at: Date.now() }; C.qa = (C.qa || []).concat(it).slice(-10); inp.value = ''; save(); coachRedraw(d);
     coachBusy.add('q');
-    (async () => { const ad = coachActDay(d); let det = ''; if (ad) { try { det = await coachActDetail(coachDayActs(ad.day), S.plans[ad.day]); } catch (e) {} } return aiAsk(coachCtx(d) + (det ? '\n\nUltima attività (' + ad.day + ') nel dettaglio:\n' + det : '') + '\n\nSeduta che SMG propone oggi: ' + coachToday(d) + '\n\nDomanda di Fabrizio: ' + q, 700); })()
-      .then(t => { it.t = t; }).catch(e => { it.err = aiErr(e); }).finally(() => { coachBusy.delete('q'); save(); coachRedraw(d); });
+    (async () => { const ad = coachActDay(d); let det = ''; if (ad) { try { det = await coachActDetail(coachDayActs(ad.day), S.plans[ad.day]); } catch (e) {} } return coachChecked(coachCtx(d) + coachErrCtx() + (det ? '\n\nUltima attività (' + ad.day + ') nel dettaglio:\n' + det : '') + '\n\nSeduta che SMG propone oggi: ' + coachToday(d), 'Domanda di Fabrizio: ' + q, 700); })()
+      .then(r => { it.t = r.t; it.chk = r.chk; }).catch(e => { it.err = aiErr(e); }).finally(() => { coachBusy.delete('q'); save(); coachRedraw(d); });
   };
   go.onclick = send; inp.onkeydown = e => { if (e.key === 'Enter') send(); };
+  document.querySelectorAll('[data-cerr]').forEach(b => b.onclick = () => coachReport(d, b.dataset.cerr));
   document.querySelectorAll('[data-cretry]').forEach(b => b.onclick = () => { const C = coachSt(); if (b.dataset.cretry === 'm') delete C.m[d]; else { const ad = coachActDay(d); if (ad) C.a[ad.id] = { force: 1 }; } coachFill(d, true); });
 }
 // dettaglio per il coach: dati completi dell'attività su Intervals (con i blocchi) e struttura della seduta prevista
@@ -1696,13 +1748,48 @@ async function coachActDetail(acts, pl) {
       (r(i.average_cadence) != null ? ', ' + r(i.average_cadence) + ' rpm' : '')).join('\n');
     out.push('ATTIVITÀ REGISTRATA "' + (x.name || a.name || '') + '" (' + (x.type || a.sport) + ', potenza dai pedali Stages se presente: su MyWhoosh/Tacx la potenza letta è circa ' + Math.round((1 - (P.tacx && P.tacx.s ? P.tacx.t / P.tacx.s : 0.95)) * 100) + '% più bassa): ' + sum + (zt ? '\nTempo nelle zone di potenza: ' + zt : '') + (iv ? '\nBlocchi rilevati da Intervals:\n' + iv : '\nBlocchi: Intervals non ne ha rilevati.'));
     try {
-      const ws = await icuAct(encodeURIComponent(a.id) + '/streams.json?types=watts');
+      const ws = await icuAct(encodeURIComponent(a.id) + '/streams.json?types=watts,heartrate,cadence');
       const g = powerGaps(((ws || []).find(y => y.type === 'watts') || {}).data);
       if (g.length) out.push('SEGNALE DELLA POTENZA PERSO (watt a zero o mancanti mentre pedalava, minuto dall\'avvio): ' + gapsTxt(g) + '. In quei tratti la media dei blocchi rilevati da Intervals è abbassata dagli zeri: non è un calo di forma.');
+      const f = coachFacts(a, pl, ws, g, x); if (f) out.push(f);
     } catch (e) { /* stream non disponibile */ }
     try { const ct = compareText(await compareData(String(a.id))); if (ct) out.push(ct); } catch (e) { /* confronto non disponibile */ }
   }
   return out.join('\n\n');
+}
+// FATTI VERIFICATI: calcolati da SMG sui dati secondo per secondo, così il coach non deve fare conti (e non può sbagliarli)
+function coachFacts(a, pl, ws, gaps, x) {
+  const P = S.profile, get = t => ((ws || []).find(y => y.type === t) || {}).data;
+  const W = get('watts'), H = get('heartrate'), C = get('cadence'), L = [];
+  const inGap = i => (gaps || []).some(g => i >= g[0] && i < g[0] + g[1]);
+  const avg = (arr, a0, a1, skipGap) => { if (!arr) return null; let s = 0, n = 0; for (let i = Math.max(0, a0); i < Math.min(arr.length, a1); i++) { const v = arr[i]; if (v == null || (skipGap && (inGap(i) || !(v > 0)))) continue; s += v; n++; } return n ? s / n : null; };
+  const R = v => v == null ? '-' : Math.round(v);
+  // seduta strutturata di SMG fatta così com'era (non "Decido io"), bici con potenza: blocco per blocco, rispetto alla media attesa
+  if (pl && !pl.rest && !pl.free && pl.tid && E.TEMPLATES[pl.tid] && pl.sport === a.sport && a.sport !== 'run' && a.sport !== 'walk' && W && P.ftp) {
+    let t = 0; const rows = [];
+    E.build(pl, P).forEach(sc => {
+      const len = sc.steps.reduce((q, st) => q + st.d, 0) * (sc.rep || 1), t0 = t, t1 = t + len; t = t1;
+      // blocco di lavoro: almeno metà del tempo da medio in su (esclude riscaldamento e defaticamento con brevi allunghi)
+      const hard = sc.steps.filter(st => /^(Z4|Z5|Z6|Z7|O4|SS|Z3)/.test(st.z)).reduce((q, st) => q + st.d, 0), all = sc.steps.reduce((q, st) => q + st.d, 0), work = all && hard / all >= 0.5;
+      if (!work || len < 120) return;
+      let dw = 0, dt = 0; sc.steps.forEach(st => { const z = E.ZONES[st.z]; if (z && z.p) { dw += st.d * (z.p[0] + z.p[1]) / 2; dt += st.d; } });
+      const exp = dt ? dw / dt * P.ftp / 100 : null, w = avg(W, t0 + 10, t1 - 10, true);
+      rows.push({ title: sc.title, t0, t1, w, exp, hr: avg(H, t0 + 10, t1 - 10), cad: avg(C, t0 + 10, t1 - 10, true), gap: (gaps || []).some(g => g[0] < t1 && g[0] + g[1] > t0) });
+    });
+    if (rows.length) {
+      L.push('Blocchi di lavoro della seduta prevista, misurati sui dati al secondo (finestre dall\'avvio della registrazione, allineamento approssimato di qualche secondo; esclusi i secondi senza segnale):');
+      rows.forEach(r => L.push('- ' + r.title + ' (' + hms(r.t0) + '–' + hms(r.t1) + '): ' + R(r.w) + ' W' + (r.exp ? ' contro ' + R(r.exp) + ' W attesi (' + (r.w ? (r.w >= r.exp ? '+' : '') + Math.round((r.w / r.exp - 1) * 100) + '%' : '-') + ')' : '') + ', FC media ' + R(r.hr) + ', cadenza ' + R(r.cad) + (r.gap ? ', con segnale perso dentro il blocco' : '')));
+      const f = rows[0], l = rows[rows.length - 1];
+      if (rows.length > 1 && f.w && l.w && f.hr && l.hr) L.push('Dal primo all\'ultimo blocco: watt ' + (l.w >= f.w ? '+' : '') + Math.round(l.w - f.w) + ' W, FC ' + (l.hr >= f.hr ? '+' : '') + Math.round(l.hr - f.hr) + ' battiti' + (f.cad && l.cad ? ', cadenza ' + (l.cad >= f.cad ? '+' : '') + Math.round(l.cad - f.cad) + ' rpm' : '') + '.');
+    }
+  }
+  // corsa: minuti sopra il tetto del fondo e FC prima/seconda metà
+  if (a.sport === 'run' && H && H.length > 300) {
+    const cap = Math.round(0.89 * (P.lthrRun || P.lthr)), over = H.filter(v => v > cap).length, half = Math.floor(H.length / 2);
+    L.push('Corsa: tetto del fondo ' + cap + ' bpm (89% della soglia di corsa ' + (P.lthrRun || P.lthr) + '); secondi sopra il tetto ' + over + ' (' + Math.round(over / 60) + ' min); FC media prima metà ' + R(avg(H, 0, half)) + ', seconda metà ' + R(avg(H, half, H.length)) + '; FC max ' + R(Math.max(...H.filter(v => v != null))) + '.');
+    if (pl && !pl.rest && pl.dur) L.push('Durata: ' + Math.round((x.moving_time || x.elapsed_time || 0) / 60) + ' min contro ' + pl.dur + ' previsti' + (pl.free ? ' (durata scelta da lui con "Decido io")' : '') + '.');
+  }
+  return L.length ? 'FATTI VERIFICATI DA SMG (calcolati nel codice sui dati al secondo: sono corretti, usali così come sono e non ricalcolarli diversamente):\n' + L.join('\n') : '';
 }
 // descrizione di una seduta per il coach: se l'ha scelta Fabrizio con "Decido io", lo dice e riporta la proposta originale di SMG
 function coachPlanTxt(pl) {
@@ -1726,7 +1813,7 @@ function coachFill(d, manual) {
     const c = S.checkins[d] || {}; coachBusy.add('m');
     const ask = 'Check-in di stamattina: ' + (c.pain ? 'ha segnalato un dolore o acciacco. ' : '') + (c.note ? 'Nota: "' + c.note + '". ' : '') +
       'Seduta che SMG propone oggi: ' + coachToday(d) + '.\nDimmi come regolarmi oggi (seduta e, se riguarda il piede, la corsa rispetto al piano di ripresa). Se la nota non basta per capire, fammi una domanda precisa.';
-    aiAsk(coachCtx(d) + '\n\n' + ask, 450).then(t => { C.m[d] = { k: mk, t, at: Date.now() }; }).catch(e => { C.m[d] = { k: mk, err: aiErr(e), sess: COACH_SESS }; })
+    coachChecked(coachCtx(d) + coachErrCtx(), ask + coachFixAsk('m'), 450).then(r => { C.m[d] = { k: mk, t: r.t, chk: r.chk, at: Date.now() }; coachFixDone('m'); }).catch(e => { C.m[d] = { k: mk, err: aiErr(e), sess: COACH_SESS }; })
       .finally(() => { coachBusy.delete('m'); save(); coachRedraw(d); coachFill(d); });
     return;
   }
@@ -1738,7 +1825,7 @@ function coachFill(d, manual) {
       acts.map(a => (E.SPORTS[a.sport] ? E.SPORTS[a.sport].name : a.sport) + ' "' + (a.name || '') + '", ' + a.min + ' minuti, carico ' + Math.round(a.load || 0) + ', livello ' + (E.LEVELS[a.level] || '-') + (a.rpe ? ', RPE ' + a.rpe : ', RPE non ancora inserito') + (a.feel ? ', sensazione ' + a.feel + '/5' : '')).join('; ') +
       '. Seduta di quel giorno: ' + (coachPlanTxt(pl) || 'nessuna (riposo o giorno libero)') + (pl && pl.free ? '. Confronta l\'attività con quello che ha scelto lui, e solo se serve ricorda cosa proponeva SMG: non dire che SMG proponeva la durata scelta da lui' : '') +
       '.\nDimmi in breve: com\'è andata rispetto al previsto, una cosa da notare, e cosa conta per i prossimi giorni (seduta di domani o settimana). Se c\'è una corsa, dimmi a che punto sono del piano di ripresa.';
-    coachActDetail(acts, pl).catch(() => '').then(det => aiAsk(coachCtx(d) + '\n\n' + (det ? det + '\n\n' : '') + ask + (det ? ' Usa i blocchi: confronta blocco per blocco con la seduta prevista (watt e FC rispetto agli obiettivi, blocchi completati, cali nell\'ultima parte, FC a parità di watt tra i blocchi) e cita i numeri che contano.' : ''), 650)).then(t => { C.a[ad.id] = { t, at: Date.now() }; }).catch(e => { C.a[ad.id] = { err: aiErr(e), sess: COACH_SESS }; })
+    coachActDetail(acts, pl).catch(() => '').then(det => coachChecked(coachCtx(d) + coachErrCtx() + (det ? '\n\n' + det : ''), ask + (det ? ' Usa prima i FATTI VERIFICATI DA SMG, poi i blocchi: confronta con la seduta prevista (watt e FC rispetto agli obiettivi, cali nell\'ultima parte, FC a parità di watt tra i blocchi) e cita i numeri che contano.' : '') + coachFixAsk('a'), 650)).then(r => { C.a[ad.id] = { t: r.t, chk: r.chk, at: Date.now() }; coachFixDone('a'); }).catch(e => { C.a[ad.id] = { err: aiErr(e), sess: COACH_SESS }; })
       .finally(() => {
         coachBusy.delete('a');
         const ks = Object.keys(C.a); if (ks.length > 40) ks.slice(0, ks.length - 40).forEach(k => delete C.a[k]);   // tiene gli ultimi 40
@@ -2108,7 +2195,7 @@ function renderProfilo() {
   { const C = coachSt();
     h += '<div class="card"><h3>' + ico('coach') + 'Coach AI</h3><div class="mut" style="font-size:13px;margin-bottom:10px">Commenta le attività, legge dolori e note del check-in (soprattutto per la ripresa della corsa) e risponde alle tue domande. Non cambia la seduta: quella resta alle regole di SMG. Quando lavora manda ad Anthropic il tuo profilo di allenamento e gli ultimi 14 giorni di check-in, sedute e attività. La chiave resta solo su questo telefono e non va nei backup.</div>' +
       '<div class="field"><label>Chiave API Anthropic</label><input id="aiKey" type="password" value="' + esc(aiKey()) + '" placeholder="incolla qui (sk-ant-…)" autocomplete="off"></div>' +
-      '<div class="set"><div class="l"><b>Modello</b><small>Sonnet ragiona meglio; Haiku costa circa un terzo</small></div><div class="v"><select id="aiModel"><option value="sonnet"' + (C.model !== 'haiku' ? ' selected' : '') + '>Sonnet</option><option value="haiku"' + (C.model === 'haiku' ? ' selected' : '') + '>Haiku</option></select></div></div>' +
+      '<div class="set"><div class="l"><b>Modello</b><small>Sonnet è la scelta normale; Haiku costa circa un terzo ma ragiona peggio; Opus è il più accurato e costa sensibilmente di più (ultima spiaggia)</small></div><div class="v"><select id="aiModel"><option value="sonnet"' + (!C.model || C.model === 'sonnet' ? ' selected' : '') + '>Sonnet</option><option value="haiku"' + (C.model === 'haiku' ? ' selected' : '') + '>Haiku</option><option value="opus"' + (C.model === 'opus' ? ' selected' : '') + '>Opus</option></select></div></div>' +
       '<div class="set"><div class="l"><b>Commento automatico</b><small>Dopo ogni attività arrivata da Intervals</small></div>' + sw('aiAuto', C.auto !== false) + '</div>' +
       (coachTestRes ? '<div class="keynote" style="margin:4px 0 8px;' + (coachTestRes.ok ? 'background:rgba(59,232,137,.08);border-color:rgba(59,232,137,.35)' : 'background:rgba(255,79,94,.08);border-color:rgba(255,79,94,.4)') + '"><span><b>' + (coachTestRes.ok ? 'Collegato' : 'Non collegato') + '</b> (' + coachTestRes.s + ' s): ' + esc(coachTestRes.t) + '</span></div>' : '') +
       '<div class="row" style="margin-top:6px"><button class="btn hot" id="aiSave">Salva e prova</button>' + (aiKey() ? '<button class="btn ghost" id="aiDel">Rimuovi chiave</button>' : '') + '</div></div>'; }
@@ -2273,7 +2360,7 @@ const GUIDE = [
     <li><b>Corsa</b>: riattivala quando la fascite lo permette. Fasi: cammino e corsa, corsa facile, completa. Ogni fase ha le sue sedute: nella <b>corsa facile</b> fondo, fondo in crescendo, corsa nel verde (terreno morbido) e passo corto e veloce (cadenza alta, utile per il piede); nella <b>completa</b> anche andature e allunghi, progressivo, ripetute lunghe in sweet spot, salite brevi, soglia, piramide e VO2max. Tempi da concordare con chi ti segue. Il passaggio di fase lo decidi tu nel Profilo. Piano di ripresa attuale: fino a metà dicembre 2 corse a settimana da 30–40′ facili; seconda metà di dicembre 2–3, una fino a 45–50′; inizio gennaio, solo se lo vuoi, test di corsa e fase completa. Per ora la corsa è un diversivo per il fondo, non per la qualità: conta che il piede stia bene, e restare allo stesso gradino anche a lungo va benissimo. Quando i criteri sono soddisfatti, il coach ti propone il gradino successivo; decidi tu. Si sale solo se i primi passi del mattino dopo non peggiorano, nessun fastidio dura e il gradino regge per 2 settimane; con un fastidio lieve si resta al gradino o si scende, ci si ferma solo con dolore forte o che peggiora. SMG punta a 2 corse a settimana e, se ne mancano, le propone con più insistenza nei giorni di fondo verso la fine della settimana; una corsa facile il giorno prima di una seduta chiave va bene. Una corsa scelta da te va al posto di un giorno di fondo, mai al posto di una seduta chiave o media, mai il giorno dopo un'altra corsa. Se la corsa ti sembra poca per il fiato, aggiungi 30–45′ di bici facile <b>dopo</b> la corsa, mai prima, e non il giorno prima di una seduta chiave se ti lascia le gambe pesanti. Per cuore e fiato 35–45′ di corsa facile valgono circa 50–70′ di bici facile; per piede e tendini no, ed è il piede a decidere i tempi della ripresa.</li>
     <li><b>Obiettivi della corsa</b>: i percorsi sono collinari, quindi il passo non dice quanto stai spingendo. Le sedute di corsa usano la <b>FC di soglia della corsa</b>: fondo sotto un tetto di battiti, tempo, sweet spot e soglia in una fascia di battiti (con l'RPE accanto); le ripetute brevi e forti (VO2max, 30/30, salite brevi) vanno a <b>RPE</b>, perché il cuore non fa in tempo a salire, e sul Fenix arrivano senza obiettivo. Su Intervals tieni aggiornata la FC di soglia della corsa: è quella che il Fenix usa per le fasce.</li>
     <li><b>Avviare la seduta di corsa sul Fenix</b>: Start → Corsa, poi tieni premuto Menu → Allenamento → Allenamenti (o Calendario allenamenti) → la seduta SMG → <b>Esegui allenamento</b>, e solo allora Start. Prima del via in alto devi vedere il primo passo (per esempio "Corsa molto facile 8:00"); se no parte una corsa libera, senza avvisi né fine seduta. Meglio selezionarla all'aperto, subito prima di partire: se la schermata resta ferma a lungo l'orologio può tornare al quadrante e perdere la seduta.</li>
-    <li><b>Coach AI</b>: con una chiave API di Anthropic (Profilo → Coach AI, poi <b>Salva e prova</b>: il riquadro verde "Collegato" conferma che funziona, quello rosso dice il motivo) in Oggi compare la card <b>Il coach</b>. Fa tre cose: commenta da solo le attività di oggi o di ieri appena arrivano da Intervals (interruttore <b>Commento automatico</b>); se nel check-in segni un dolore o scrivi una <b>nota per il coach</b> (es. "piede rigido ai primi passi") ti dice come regolarti; risponde alle domande che scrivi in fondo alla card. Conosce le ultime due settimane, le corse della settimana, le proposte di SMG per i prossimi 4 giorni e il piano di ripresa della corsa; per commentare un'attività legge da Intervals il dettaglio completo (potenza, NP, FC, deriva, zone e i singoli blocchi) e lo confronta blocco per blocco con la seduta prevista (abbinando i blocchi per minuto di inizio, perché Intervals a volte unisce due passi in uno o ne spezza uno in due, e in quel caso te lo dice chiaramente), e ha l'ordine di non contraddirlo e di non inventare dati. Non cambia mai la seduta: per cambiarla ti indica Alternative, Decido io o Oggi salto. Se qualcosa va storto la card mostra il motivo con <b>Riprova</b>; al massimo due tentativi automatici per commento, e i commenti già fatti non si ripagano riaprendo l'app. Ogni risposta costa una frazione di centesimo; la chiave resta solo sul telefono e non va nei backup. È un modello di linguaggio: se dice qualcosa che non torna con quanto concordato, segnalalo.</li>
+    <li><b>Coach AI</b>: con una chiave API di Anthropic (Profilo → Coach AI, poi <b>Salva e prova</b>: il riquadro verde "Collegato" conferma che funziona, quello rosso dice il motivo) in Oggi compare la card <b>Il coach</b>. Fa tre cose: commenta da solo le attività di oggi o di ieri appena arrivano da Intervals (interruttore <b>Commento automatico</b>); se nel check-in segni un dolore o scrivi una <b>nota per il coach</b> (es. "piede rigido ai primi passi") ti dice come regolarti; risponde alle domande che scrivi in fondo alla card. Conosce le ultime due settimane, le corse della settimana, le proposte di SMG per i prossimi 4 giorni e il piano di ripresa della corsa; per commentare un'attività legge da Intervals il dettaglio completo (potenza, NP, FC, deriva, zone e i singoli blocchi) e lo confronta blocco per blocco con la seduta prevista (abbinando i blocchi per minuto di inizio, perché Intervals a volte unisce due passi in uno o ne spezza uno in due, e in quel caso te lo dice chiaramente), e ha l'ordine di non contraddirlo e di non inventare dati. Non cambia mai la seduta: per cambiarla ti indica Alternative, Decido io o Oggi salto. Se qualcosa va storto la card mostra il motivo con <b>Riprova</b>; al massimo due tentativi automatici per commento, e i commenti già fatti non si ripagano riaprendo l'app. Ogni risposta costa una frazione di centesimo; la chiave resta solo sul telefono e non va nei backup. Ogni risposta passa da un <b>controllo automatico</b>: un secondo modello, economico, la confronta con i dati e con le regole (giorni, sedute dei prossimi giorni, numeri, corse, piano), e se trova contraddizioni la fa riscrivere una volta. Sotto ogni risposta vedi "✓ controllato sui dati" oppure "✓ corretto dopo il controllo automatico". I fatti principali (watt e FC di ogni blocco rispetto all'atteso, minuti sopra il tetto nella corsa, segnale perso) li calcola SMG nel codice e li passa al coach come <b>fatti verificati</b>, così non deve fare conti. Se trovi comunque un errore, tocca <b>Segnala errore</b> sotto la risposta e scrivi in due parole cosa non va: il commento viene rifatto tenendone conto, e il coach vede gli ultimi errori segnalati per non ripeterli (restano anche nel backup). Nel Profilo puoi scegliere il modello: Sonnet (normale), Haiku (costa meno, ragiona peggio) o Opus (il più accurato, costa sensibilmente di più).</li>
     <li><b>Sedute chiave</b>: le sedute dure (livello Duro e Molto duro), i test FTP e, nella settimana di scarico, l'unica seduta media hanno una stella gialla: in Oggi l'etichetta <b>Seduta chiave</b> e un bordo dorato, nel Diario la stella accanto al nome. Sono quelle da non saltare: se il tempo è poco si accorcia il fondo degli altri giorni. Col semaforo arancione una seduta chiave dura non viene proposta (l'arancione consente al massimo una seduta media): slitta, e SMG la ripropone al primo giorno verde. Col rosso o quando stai male si saltano.</li>
     <li><b>Livello delle corse</b>: per decidere quanto è stata dura una corsa SMG guarda la frequenza cardiaca rispetto alla FC di soglia della corsa, non l'intensità di Intervals, che può venire dalla potenza stimata dal polso o da soglie di corsa vecchie.</li>
     <li><b>La tua settimana</b>: giorni attivi, giorni lunghi, durata massima e ora in cui esci di solito (serve per buio e meteo).</li>
