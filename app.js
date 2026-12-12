@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.73';
+const APP_V = '1.74';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -889,14 +889,14 @@ async function stagesBatteryCheck() {
 function hrmBatHTML(compact) {
   const x = S.hrmBat && S.hrmBat.last, lv = hrmLevel(x);
   if (!x || (compact && lv === 'ok')) return '';
-  const msg = lv === 'cambia' ? 'Fascia cardio da ricaricare' : lv === 'presto' ? 'Fascia cardio quasi scarica: ricaricala presto' : 'Fascia cardio carica';
+  const msg = lv === 'cambia' ? 'Batteria fascia cardio da ricaricare' : lv === 'presto' ? 'Batteria fascia cardio quasi scarica: ricaricala presto' : 'Batteria fascia cardio carica';
   return '<div class="keynote">' + ico('batt') + '<div><b>' + msg + '</b><br>Ultima lettura il ' + shortDate(x.d) + ': ' + [x.lvl != null ? x.lvl + '%' : '', x.st ? 'stato ' + (BAT_ST[x.st] || x.st) : ''].filter(Boolean).join(', ') + '.</div></div>';
 }
 function stagesBatHTML(compact) {
   const x = S.stagesBat && S.stagesBat.last, lv = batLevel(x);
   if (!x || (compact && lv === 'ok')) return '';
   const vTxt = x.v != null ? x.v.toFixed(2).replace('.', ',') + ' V' : '', stTxt = x.st ? 'stato ' + (BAT_ST[x.st] || x.st) : '';
-  const msg = lv === 'cambia' ? 'Pila degli Stages da cambiare' : lv === 'presto' ? 'Pila degli Stages quasi scarica: meglio cambiarla presto' : 'Pila degli Stages a posto';
+  const msg = lv === 'cambia' ? 'Batteria Stages da cambiare' : lv === 'presto' ? 'Batteria Stages quasi scarica: meglio cambiarla presto' : 'Batteria Stages a posto';
   return '<div class="keynote">' + ico('batt') + '<div><b>' + msg + '</b><br>Ultima lettura il ' + shortDate(x.d) + ': ' + [vTxt, stTxt].filter(Boolean).join(', ') +
     '. Una CR2032 nuova ha circa 3 V. Il Fenix legge solo la pila del trasmettitore principale degli Stages: quando la cambi, cambia anche quella dell\'altro lato.</div></div>';
 }
@@ -2194,11 +2194,11 @@ function renderProfilo() {
     '<div class="set"><div class="l"><b>Massimo sui rulli nei giorni lunghi</b><small>Quando piove o è buio nei giorni lunghi: sedute medie varie, non fondo</small></div><div class="v"><select id="pIndoorMaxL">' +
     [70, 75, 90, 105, 120].map(m => '<option value="' + m + '"' + ((P.indoorMaxLong || 90) === m ? ' selected' : '') + '>' + fmtMin(m) + '</option>').join('') + '</select></div></div>' +
     '<div class="set"><div class="l"><b>Tacx e Stages</b><small>' + esc(tacxText(P.ftp) || 'Confronta una volta i watt medi di una seduta su MyWhoosh e sul Fenix') + '</small></div><button class="btn sm" id="pTacx">' + (P.tacx ? 'Rifai' : 'Confronta') + '</button></div>' +
-    '<div class="set"><div class="l"><b>Fascia cardio</b><small>' + (() => { const x = S.hrmBat && S.hrmBat.last, lv = hrmLevel(x);
+    '<div class="set"><div class="l"><b>Batteria fascia cardio</b><small>' + (() => { const x = S.hrmBat && S.hrmBat.last, lv = hrmLevel(x);
       if (!x) return 'Nessuna lettura ancora: SMG la prende dal file della prossima attività con la fascia.';
       return (lv === 'cambia' ? 'Da ricaricare' : lv === 'presto' ? 'Quasi scarica, ricaricala presto' : 'Carica') + ' · ' + shortDate(x.d) + ': ' + (x.lvl != null ? x.lvl + '%' : '') + (x.st ? ' (' + (BAT_ST[x.st] || x.st) + ')' : '') +
         ((S.hrmBat.hist || []).length > 1 ? ' · prima: ' + S.hrmBat.hist.slice(1, 4).map(h => h.lvl != null ? h.lvl + '%' : '–').join(', ') : ''); })() + '</small></div></div>' +
-    '<div class="set"><div class="l"><b>Pila degli Stages</b><small>' + (() => { const x = S.stagesBat && S.stagesBat.last, lv = batLevel(x);
+    '<div class="set"><div class="l"><b>Batteria Stages</b><small>' + (() => { const x = S.stagesBat && S.stagesBat.last, lv = batLevel(x);
       if (!x) return 'Nessuna lettura ancora: SMG la prende dal file della prossima uscita in bici con il Fenix.';
       return (lv === 'cambia' ? 'Da cambiare' : lv === 'presto' ? 'Quasi scarica, meglio cambiarla presto' : 'A posto') + ' · ' + shortDate(x.d) + ': ' + (x.v != null ? x.v.toFixed(2).replace('.', ',') + ' V' : '') + (x.st ? ' (' + (BAT_ST[x.st] || x.st) + ')' : '') +
         ((S.stagesBat.hist || []).length > 1 ? ' · prima: ' + S.stagesBat.hist.slice(1, 4).map(h => (h.v != null ? h.v.toFixed(2).replace('.', ',') : '–')).join(', ') + ' V' : ''); })() + '</small></div></div>' +
@@ -2377,7 +2377,7 @@ const GUIDE = [
     <li>FTP, FC e passo di soglia SMG li legge da Intervals: <b>si cambiano lì</b> (e se vuoi anche su Garmin, per le zone dell'orologio).</li></ul>`],
   ['indoor', 'Rulli e potenza', `<ul><li><b>Su MyWhoosh</b> il Tacx è l'unico misuratore e comanda l'ERG. Gli Stages non si collegano a MyWhoosh: restano solo sul <b>Fenix</b>, che registra la stessa seduta. Sul Fenix puoi avviare anche la seduta SMG (stessa durata, passi automatici, autovalutazione a fine allenamento): fai partire insieme Fenix e MyWhoosh e spegni sul Fenix gli avvisi di obiettivo, perché con Tacx e Stages che leggono diverso suonerebbero di continuo. Sul Fenix non abbinare il Tacx come rullo o come potenza. Su Intervals tieni solo l'attività del Fenix (l'importazione da MyWhoosh è disattivata); su Strava tieni quella di MyWhoosh, per il dislivello virtuale.</li>
     <li><b>Prima di ogni seduta</b> azzera gli Stages dal Fenix (Calibra, pedivella ferma in verticale). Ogni tanto calibra anche il Tacx dall'app Tacx.</li>
-    <li><b>Pila degli Stages</b>: dopo ogni uscita in bici con il Fenix, SMG scarica da Intervals il file originale e legge la tensione della pila che il Fenix registra all'inizio e alla fine. Una CR2032 nuova ha circa 3 V: sotto 2,7 V in Oggi compare l'avviso "meglio cambiarla presto", sotto 2,6 V (o se lo stato è "bassa") "da cambiare". La lettura sta anche nel Profilo, sotto Tacx e Stages. Il Fenix vede solo il trasmettitore principale degli Stages, quindi la pila dell'altro lato non si legge: quando cambi una pila, cambia anche l'altra. Allo stesso modo legge la <b>carica della fascia cardio</b> (HRM 600, in %): sotto il 20% in Oggi compare "ricaricala presto", sotto il 10% (o con stato "bassa") "da ricaricare"; la lettura sta nel Profilo, sopra la pila degli Stages. Le soglie sono indicative: con le pile che calano, la trasmissione può cadere anche prima che lo stato diventi "bassa" (12/12: segnale perso per 57″ e 36″ con 2,69 V e stato "ok").</li>
+    <li><b>Pila degli Stages</b>: dopo ogni uscita in bici con il Fenix, SMG scarica da Intervals il file originale e legge la tensione della pila che il Fenix registra all'inizio e alla fine. Una CR2032 nuova ha circa 3 V: sotto 2,7 V in Oggi compare l'avviso "meglio cambiarla presto", sotto 2,6 V (o se lo stato è "bassa") "da cambiare". La lettura sta anche nel Profilo (Batteria Stages), sotto Tacx e Stages. Il Fenix vede solo il trasmettitore principale degli Stages, quindi la pila dell'altro lato non si legge: quando cambi una pila, cambia anche l'altra. Allo stesso modo legge la <b>carica della fascia cardio</b> (HRM 600, in %): sotto il 20% in Oggi compare "ricaricala presto", sotto il 10% (o con stato "bassa") "da ricaricare"; la lettura sta nel Profilo (Batteria fascia cardio). Le soglie sono indicative: con le pile che calano, la trasmissione può cadere anche prima che lo stato diventi "bassa" (12/12: segnale perso per 57″ e 36″ con 2,69 V e stato "ok").</li>
     <li><b>Confronto Tacx / Stages</b>, una volta sola (Profilo → <b>Tacx e Stages</b>): dopo una seduta regolare scrivi i watt medi letti su MyWhoosh e sul Fenix. Entro il 3% non serve niente. Oltre, SMG ti dice quale FTP impostare su MyWhoosh (FTP × watt Tacx ÷ watt Stages), così in ERG pedali ai watt giusti; su Intervals e Garmin resta l'FTP vera. Rifallo solo se cambi qualcosa (batteria degli Stages, aggiornamento del Tacx).</li>
     <li><b>Test FTP</b>: ERG acceso per riscaldamento, allunghi e defaticamento; spento solo per i 20 minuti, in cui regoli lo sforzo con i rapporti guardando i watt sul Fenix. Fenix e MyWhoosh partono insieme e restano attivi tutti e due per tutta la seduta: MyWhoosh comanda il Tacx, il Fenix registra gli Stages e il risultato sono i suoi watt. Scegli un percorso piatto su MyWhoosh. Il Lap del Fenix parte da solo all'inizio dei 20 minuti. I test di Garmin e MyWhoosh hanno protocolli diversi: per confrontare i risultati nel tempo usa sempre quello di SMG.</li></ul>`],
   ['user', 'Profilo', `<ul><li><b>Test FTP</b>: vedi quando arriva il prossimo; <b>Anticipa</b> lo fa proporre al primo giorno verde di qualità. Dopo il test non devi scrivere niente: quando l'attività del Fenix arriva su Intervals, SMG trova da sola i 20 minuti con la potenza media più alta (dagli Stages), ti mostra potenza e FC medie e ti <b>chiede se aggiornare l'FTP</b> (95% della potenza). Puoi correggere i valori, confermare (FTP e FC di soglia vanno anche su Intervals.icu; ti ricorda di aggiornare MyWhoosh e Garmin Connect) oppure tenere l'FTP attuale. Se l'attività non si legge, <b>Inserisci risultato</b> funziona anche a mano, coi valori del Lap del Fenix. Se cambi l'FTP direttamente su Intervals, SMG lo prende come nuovo test.</li>
