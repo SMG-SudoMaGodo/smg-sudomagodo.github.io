@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.69';
+const APP_V = '1.70';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -932,6 +932,27 @@ function compareText(c) {
     x.d + (x.me ? ' (questa)' : '') + ': ' + (sed ? 'blocchi di lavoro ' + rr(x.wW) + ' W, FC ' + rr(x.wHr) + ' (' + x.wN + ' blocchi, ' + Math.round(x.wMin || 0) + ' min)' :
       'tempo ' + hms(x.t) + ', ' + (run ? 'passo ' + paceTxt(x.spd) : n1((x.spd || 0) * 3.6) + ' km/h') + ', ' + rr(x.w) + ' W, FC ' + rr(x.hr)) + ', RPE ' + (x.rpe || '-')).join('\n');
 }
+// buchi nel segnale del misuratore di potenza: tratti di almeno 3 s con watt a zero o mancanti, mentre prima e dopo si pedalava
+// (12/12: gli Stages hanno perso il segnale ~1′ nel primo blocco e ~35″ nell'ultimo, mentre il Tacx registrava regolare)
+function powerGaps(w) {
+  if (!Array.isArray(w) || w.length < 60) return [];
+  const on = v => v != null && v > 20;
+  const first = w.findIndex(on); let last = w.length - 1; while (last > 0 && !on(w[last])) last--;
+  if (first < 0) return [];
+  const runs = [];
+  for (let i = first; i <= last; i++) {
+    if (w[i] > 0) continue;
+    let j = i; while (j <= last && !(w[j] > 0)) j++;
+    if (j - i >= 3) runs.push([i, j - i]);
+    i = j;
+  }
+  // tratti separati da meno di 15 s di segnale buono = un solo buco
+  const out = [];
+  runs.forEach(r => { const p = out[out.length - 1]; if (p && r[0] - (p[0] + p[1]) <= 15) p[1] = r[0] + r[1] - p[0]; else out.push(r.slice()); });
+  // un buco vero ha watt buoni poco prima (si pedalava, non era una sosta)
+  return out.filter(g => w.slice(Math.max(0, g[0] - 10), g[0]).some(on));
+}
+const gapsTxt = g => g.map(x => hms(x[0]) + ' per ' + x[1] + '″').join(', ');
 /* ---------- Mappa e profilo altimetrico di un'attività all'aperto ---------- */
 // dagli stream di Intervals: punti [lat,lng] (due formati possibili), distanza progressiva e altitudine allineate
 function geoFromStreams(st) {
@@ -1048,6 +1069,7 @@ async function openActSheet(id) {
   const cad = get('cadence'), cadF = cad && foot ? cad.map(c => c ? c * cadK : null) : cad;
   // traccia GPS e profilo altimetrico in base ai km (uscite all'aperto e corse con GPS)
   const geo = geoFromStreams(st);
+  const gaps = powerGaps(get('watts'));
   if (geo && a.total_elevation_gain > 0) geo.gain = Math.round(a.total_elevation_gain);   // stesso dislivello del riquadro (quello di Intervals)
   const charts = (vel ? streamSVG(vel, '#2DB4F2', 'Passo', '', paceTxt, 'più veloce') : '') + streamSVG(get('watts'), '#FFC940', 'Potenza', ' W') + streamSVG(get('heartrate'), '#FF6A8E', 'Frequenza cardiaca', ' bpm') +
     (geo && geo.prof ? '' : streamSVG(get('altitude'), '#7BD88F', 'Altitudine', ' m')) + streamSVG(cadF, '#3FD4FF', 'Cadenza', foot ? ' passi/min' : ' rpm');
@@ -1059,7 +1081,7 @@ async function openActSheet(id) {
   const when = (a.start_date_local || '').slice(0, 16).replace('T', ' ');
   $('#sheetBody').innerHTML = '<div class="actd"><div class="meta">' + sportIcon(sp === 'other' ? 'road' : sp) + '<div><h2>' + esc(a.name || a.type) + '</h2><small>' + (when ? longDate(when.slice(0, 10)) + ' · ' + when.slice(11) : '') + (a.device_name ? ' · ' + esc(a.device_name) : '') + '</small></div></div>' +
     (geo ? '<div class="amap" id="actMap"><div class="mut" style="padding:14px;font-size:13px">Carico la mappa…</div></div>' + (geo.prof ? elevHTML(geo) : '') : '') +
-    '<div class="tiles at">' + tiles.join('') + '</div>' + charts + zones +
+    '<div class="tiles at">' + tiles.join('') + '</div>' + (gaps.length ? '<p class="mut" style="font-size:12.5px;margin:8px 2px 0">⚠ Segnale della potenza perso ' + gaps.length + (gaps.length > 1 ? ' volte' : ' volta') + ' (' + gapsTxt(gaps) + '): in quei tratti i watt risultano a zero e abbassano le medie. Se eri sui rulli, i watt veri sono nel file di MyWhoosh.</p>' : '') + charts + zones +
     (a.description ? '<p class="mut" style="font-size:13px;white-space:pre-line;margin:12px 2px 0">' + esc(String(a.description).slice(0, 600)) + '</p>' : '') +
     '<div id="cmpBox"><div class="cmp"><div class="sh"><b>Confronto con le volte precedenti</b><span>' + ico('sync', 'spin') + '</span></div></div></div>' +
     '<a class="btn full" style="margin-top:14px" target="_blank" rel="noopener" href="https://intervals.icu/activities/' + encodeURIComponent(id) + '">' + ico('link') + 'Apri su Intervals.icu</a></div>';
@@ -1381,7 +1403,7 @@ const aiSetKey = k => { try { k ? localStorage.setItem(AIK, k) : localStorage.re
 const coachSt = () => (S.coach = S.coach || { model: 'sonnet', auto: true, a: {}, m: {}, qa: [] });
 const coachOn = () => !!aiKey();
 const coachBusy = new Set();
-const COACH_V = 23;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
+const COACH_V = 24;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
 
 const COACH_SYS = `Sei il coach di Fabrizio dentro SMG – SudoMaGodo, la sua app personale di allenamento (bici da strada, MTB/gravel, rulli Tacx con MyWhoosh, corsa). Rispondi sempre in italiano, con tono diretto, concreto e amichevole, come un allenatore che lo conosce. Dai del tu.
 
@@ -1411,6 +1433,7 @@ Affidabilità, regole che non puoi violare:
 - Il check-in si fa OGNI mattina, anche nei giorni di riposo: "domattina" è sempre il giorno dopo, scritto nella riga "Domani". Non rimandare mai al check-in di un giorno successivo.
 - Blocchi rilevati da Intervals: li individua Intervals in automatico e non sempre coincidono con la seduta prevista. Può unire due passi in un solo blocco (es. la partenza forte da 1′ dentro il blocco da 8′, che diventa di circa 9′) o spezzarne uno in due. Abbina i blocchi alla seduta prevista con il minuto di inizio di ciascuno ("dal min") e la sequenza prevista minuto per minuto. Quando un blocco ne contiene due, dillo con soggetto esplicito ("Intervals ha unito la partenza forte al blocco di soglia") e ricorda che i suoi watt medi mescolano i due passi, quindi non sono i watt della soglia. Non scrivere mai frasi con soggetto sottinteso o ambiguo ("li ha sommati"): chi legge deve capire subito chi ha fatto cosa. Se l'abbinamento non è chiaro, dillo invece di indovinare.
 - Quando Intervals unisce passi diversi (es. sotto e sopra soglia) in un solo blocco, la media di quel blocco va confrontata con la MEDIA ATTESA PER RIPETIZIONE, non con la fascia di un passo solo: i tratti sopra soglia ALZANO la media, non la diluiscono. Una media dentro la fascia del solo sotto soglia vuol dire che il blocco è stato un po' sotto il previsto.
+- Se c'è SEGNALE DELLA POTENZA PERSO, i blocchi che contengono quei minuti hanno medie falsate al ribasso: dillo chiaramente, non parlare di calo, e per quei blocchi giudica dalla FC e dagli altri blocchi.
 - Sui rulli MyWhoosh in ERG tiene i watt del Tacx, mentre il Fenix registra gli Stages. Se un blocco cala di colpo di 10 W o più in ERG, oltre alla fatica può essere un problema di misura (Stages non azzerati o batteria scarica, segnale perso, ERG spento) o di cadenza troppo bassa: dillo come possibilità e suggerisci di controllare il file di MyWhoosh, invece di darlo per certo.
 - Deriva cardiaca (decoupling) di Intervals: è calcolata sull'intera attività confrontando la prima e la seconda metà, quindi ha senso solo su sforzi costanti (fondo lungo). Sulle sedute a intervalli NON citarla e non inventare spiegazioni sul perché è alta o bassa: per capire la fatica guarda la FC a parità di watt tra un blocco di lavoro e l'altro.
 - Se un dato non si può interpretare con certezza, dillo in una frase invece di proporre una spiegazione.
@@ -1596,6 +1619,11 @@ async function coachActDetail(acts, pl) {
       (r(i.average_heartrate) != null ? ', FC ' + r(i.average_heartrate) + (r(i.max_heartrate) != null ? '/' + r(i.max_heartrate) : '') : '') +
       (r(i.average_cadence) != null ? ', ' + r(i.average_cadence) + ' rpm' : '')).join('\n');
     out.push('ATTIVITÀ REGISTRATA "' + (x.name || a.name || '') + '" (' + (x.type || a.sport) + ', potenza dai pedali Stages se presente: su MyWhoosh/Tacx la potenza letta è circa ' + Math.round((1 - (P.tacx && P.tacx.s ? P.tacx.t / P.tacx.s : 0.95)) * 100) + '% più bassa): ' + sum + (zt ? '\nTempo nelle zone di potenza: ' + zt : '') + (iv ? '\nBlocchi rilevati da Intervals:\n' + iv : '\nBlocchi: Intervals non ne ha rilevati.'));
+    try {
+      const ws = await icuAct(encodeURIComponent(a.id) + '/streams.json?types=watts');
+      const g = powerGaps(((ws || []).find(y => y.type === 'watts') || {}).data);
+      if (g.length) out.push('SEGNALE DELLA POTENZA PERSO (watt a zero o mancanti mentre pedalava, minuto dall\'avvio): ' + gapsTxt(g) + '. In quei tratti la media dei blocchi rilevati da Intervals è abbassata dagli zeri: non è un calo di forma.');
+    } catch (e) { /* stream non disponibile */ }
     try { const ct = compareText(await compareData(String(a.id))); if (ct) out.push(ct); } catch (e) { /* confronto non disponibile */ }
   }
   return out.join('\n\n');
@@ -2149,7 +2177,7 @@ const GUIDE = [
     <li><b>Pollini</b>: il pallino prende il polline messo peggio tra graminacee, betulla, ontano, olivo, artemisia e ambrosia (media della giornata, previsione CAMS Europa). Classi della rete italiana POLLnet: <span style="color:#4ADE80">●</span> assenti, <span style="color:#FACC15">●</span> bassi, <span style="color:#FB923C">●</span> medi, <span style="color:#F87171">●</span> alti; grigio = fuori stagione. Tocca il pallino per il dettaglio di ogni polline. Cipresso, nocciolo, ortica e altri non sono previsti: per quelli c'è il bollettino ARPA.</li>
     <li><b>Buio</b>: se all'ora in cui esci è già buio, la bici da strada non viene proposta e di solito si va sui rulli. La MTB con le luci arriva ogni tanto, solo con tempo asciutto, poco vento e almeno 5 gradi; puoi sempre sceglierla tu dal chip Sport. Se parti col sole ma rientri dopo il tramonto, te lo ricorda: porta le luci.</li></ul>`],
   ['cal', 'Diario e grafico', `<ul><li>Settimana per settimana: sedute, tempo, carico, sedute dure. Quando da Intervals arriva l'attività vera, il diario mostra quella (nome, sport, durata, livello) con accanto la proposta di SMG. Tocca un giorno passato per vedere cosa hai fatto e la seduta proposta, o per segnarla.</li>
-    <li><b>Dettaglio dell'attività</b>: tocca un'attività (in Oggi o nel giorno del diario) per vedere tutte le statistiche registrate: tempo, distanza, dislivello, velocità (per corsa e camminata il passo al km), potenza media e normalizzata, intensità, carico, FC media e massima, cadenza (a piedi in passi al minuto), calorie, efficienza, deriva cardiaca, sforzo percepito; per la corsa anche il <b>passo corretto per la pendenza (GAP)</b>, cioè il passo equivalente in piano, e il tempo nelle zone di passo; poi, per le uscite all'aperto e le corse con il GPS, la <b>mappa con la traccia</b> (partenza in verde, arrivo in rosso; in alto a destra puoi passare da Mappa a Rilievo, comoda per la MTB) e il <b>profilo altimetrico</b> in base ai km con il dislivello positivo: tocca o trascina il profilo e il punto si sposta sulla mappa; quindi i grafici di passo (a piedi), potenza, FC e cadenza e il tempo nelle zone. I dati arrivano da Intervals.icu al momento, quindi serve la connessione; in fondo c'è il collegamento per aprirla su Intervals.</li>
+    <li><b>Dettaglio dell'attività</b>: tocca un'attività (in Oggi o nel giorno del diario) per vedere tutte le statistiche registrate: tempo, distanza, dislivello, velocità (per corsa e camminata il passo al km), potenza media e normalizzata, intensità, carico, FC media e massima, cadenza (a piedi in passi al minuto), calorie, efficienza, deriva cardiaca, sforzo percepito; per la corsa anche il <b>passo corretto per la pendenza (GAP)</b>, cioè il passo equivalente in piano, e il tempo nelle zone di passo; se il misuratore di potenza ha perso il segnale per qualche secondo (watt a zero mentre pedalavi), sotto i riquadri compare un avviso con i minuti, perché quegli zeri abbassano le medie; poi, per le uscite all'aperto e le corse con il GPS, la <b>mappa con la traccia</b> (partenza in verde, arrivo in rosso; in alto a destra puoi passare da Mappa a Rilievo, comoda per la MTB) e il <b>profilo altimetrico</b> in base ai km con il dislivello positivo: tocca o trascina il profilo e il punto si sposta sulla mappa; quindi i grafici di passo (a piedi), potenza, FC e cadenza e il tempo nelle zone. I dati arrivano da Intervals.icu al momento, quindi serve la connessione; in fondo c'è il collegamento per aprirla su Intervals.</li>
     <li><b>Confronto con le volte precedenti</b>: in fondo al dettaglio di un'attività SMG la mette a confronto con le ultime volte (al massimo 4, negli ultimi 42 giorni). Se era una seduta di SMG (non "Decido io"), cerca la <b>stessa seduta</b> e confronta i blocchi di lavoro: watt, FC e <b>watt per battito</b> (più è alto, meno ti costa la stessa potenza), più l'RPE. Se invece era un'uscita all'aperto o una corsa, cerca lo <b>stesso percorso</b>: stesso sport, distanza entro l'8%, dislivello simile e soprattutto <b>tracce GPS sovrapposte</b> (almeno l'80% di ciascuna a meno di 150 m dall'altra), così due giri diversi partiti da casa con numeri simili non vengono confusi. Senza traccia GPS il percorso non viene confrontato. Confronta tempo, velocità o passo, watt, FC, watt per battito e RPE. All'aperto vento, freddo e soste pesano: conta la tendenza su più uscite, non la singola. Nella corsa i watt sono quelli stimati dal Fenix, da confrontare solo tra corse come quelle. Anche il coach riceve il confronto e lo usa nei commenti.</li>
     <li><b>Andamento della forma</b>: fitness (azzurro) e fatica (rosa) delle ultime 8 settimane. Se la fitness sale, stai migliorando. Tocca il grafico per i valori del giorno.</li></ul>`],
   ['link', 'Intervals, Garmin, MyWhoosh', `<ul><li><b>SMG → Intervals → Garmin Connect → Fenix ed Edge</b>; e <b>Intervals → MyWhoosh</b> per le sedute indoor.</li>
