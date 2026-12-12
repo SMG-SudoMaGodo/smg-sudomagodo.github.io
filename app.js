@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.67';
+const APP_V = '1.68';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1381,7 +1381,7 @@ const aiSetKey = k => { try { k ? localStorage.setItem(AIK, k) : localStorage.re
 const coachSt = () => (S.coach = S.coach || { model: 'sonnet', auto: true, a: {}, m: {}, qa: [] });
 const coachOn = () => !!aiKey();
 const coachBusy = new Set();
-const COACH_V = 21;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
+const COACH_V = 22;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
 
 const COACH_SYS = `Sei il coach di Fabrizio dentro SMG – SudoMaGodo, la sua app personale di allenamento (bici da strada, MTB/gravel, rulli Tacx con MyWhoosh, corsa). Rispondi sempre in italiano, con tono diretto, concreto e amichevole, come un allenatore che lo conosce. Dai del tu.
 
@@ -1452,7 +1452,9 @@ function coachCtx(d) {
   const sim = Object.assign({}, S, { plans: Object.assign({}, S.plans) });
   for (let k = 1; k <= 4; k++) {
     const x = E.addDays(d, k); let p = S.plans[x];
-    if (!p || p.status !== 'planned' || !p.tid) { try { p = E.propose(sim, x, {}); } catch (e) { p = null; } }
+    // la seduta di oggi conta come fatta (assumeDone), come nel "Domani" della home: altrimenti, se il check-in arriva prima
+    // dell'allenamento, domani sembra il giorno dopo un riposo e il motore ripropone una chiave (12/12: Piramide dopo l'Over-under)
+    if (!p || p.status !== 'planned' || !p.tid) { try { p = E.propose(sim, x, { assumeDone: d }); } catch (e) { p = null; } }
     if (p && !p.rest && p.tid) sim.plans[x] = Object.assign({}, p, { status: 'done' });
     const lab = GG[E.parse(x).getDay()] + ' ' + x + ': ';
     if (!p) L.push(lab + 'non disponibile');

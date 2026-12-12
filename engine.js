@@ -1105,6 +1105,8 @@ function propose(state, date, opts) {
   if (ci.ill === 'neck') dur = round5(Math.max(tpl.dur[0], dur * 0.8));
   // scarico: durate ridotte di circa un terzo (le sedute facili possono scendere sotto il minimo del modello)
   if (deload) dur = round5(Math.max(level <= 2 ? Math.min(tpl.dur[0], 45) : tpl.dur[0], dur * 0.65));
+  // i minimi del modello non superano mai il tetto del giorno o della corsa (16/12: crescendo di corsa 45′ in scarico, con tetto di 40′)
+  dur = Math.min(dur, hi);
   if (opts.forceTid && tpl.id === opts.forceTid) reasons.push(opts.picked ? 'Scelta da te tra le alternative' : 'Versione rulli della seduta di oggi');
   if (opts.forceDur) dur = clamp(round5(opts.forceDur), tpl.dur[0], Math.max(tpl.dur[0], sport === 'indoor' ? Math.min(Math.max(opts.forceDur, 30), indoorCap(P, dayLong)) : opts.forceDur));
 
