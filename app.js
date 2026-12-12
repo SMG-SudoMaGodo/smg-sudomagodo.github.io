@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.68';
+const APP_V = '1.69';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1381,7 +1381,7 @@ const aiSetKey = k => { try { k ? localStorage.setItem(AIK, k) : localStorage.re
 const coachSt = () => (S.coach = S.coach || { model: 'sonnet', auto: true, a: {}, m: {}, qa: [] });
 const coachOn = () => !!aiKey();
 const coachBusy = new Set();
-const COACH_V = 22;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
+const COACH_V = 23;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
 
 const COACH_SYS = `Sei il coach di Fabrizio dentro SMG – SudoMaGodo, la sua app personale di allenamento (bici da strada, MTB/gravel, rulli Tacx con MyWhoosh, corsa). Rispondi sempre in italiano, con tono diretto, concreto e amichevole, come un allenatore che lo conosce. Dai del tu.
 
@@ -1410,6 +1410,8 @@ Affidabilità, regole che non puoi violare:
 - I giorni della settimana: usa sempre il giorno indicato accanto alla data nell'elenco, non calcolarlo tu.
 - Il check-in si fa OGNI mattina, anche nei giorni di riposo: "domattina" è sempre il giorno dopo, scritto nella riga "Domani". Non rimandare mai al check-in di un giorno successivo.
 - Blocchi rilevati da Intervals: li individua Intervals in automatico e non sempre coincidono con la seduta prevista. Può unire due passi in un solo blocco (es. la partenza forte da 1′ dentro il blocco da 8′, che diventa di circa 9′) o spezzarne uno in due. Abbina i blocchi alla seduta prevista con il minuto di inizio di ciascuno ("dal min") e la sequenza prevista minuto per minuto. Quando un blocco ne contiene due, dillo con soggetto esplicito ("Intervals ha unito la partenza forte al blocco di soglia") e ricorda che i suoi watt medi mescolano i due passi, quindi non sono i watt della soglia. Non scrivere mai frasi con soggetto sottinteso o ambiguo ("li ha sommati"): chi legge deve capire subito chi ha fatto cosa. Se l'abbinamento non è chiaro, dillo invece di indovinare.
+- Quando Intervals unisce passi diversi (es. sotto e sopra soglia) in un solo blocco, la media di quel blocco va confrontata con la MEDIA ATTESA PER RIPETIZIONE, non con la fascia di un passo solo: i tratti sopra soglia ALZANO la media, non la diluiscono. Una media dentro la fascia del solo sotto soglia vuol dire che il blocco è stato un po' sotto il previsto.
+- Sui rulli MyWhoosh in ERG tiene i watt del Tacx, mentre il Fenix registra gli Stages. Se un blocco cala di colpo di 10 W o più in ERG, oltre alla fatica può essere un problema di misura (Stages non azzerati o batteria scarica, segnale perso, ERG spento) o di cadenza troppo bassa: dillo come possibilità e suggerisci di controllare il file di MyWhoosh, invece di darlo per certo.
 - Deriva cardiaca (decoupling) di Intervals: è calcolata sull'intera attività confrontando la prima e la seconda metà, quindi ha senso solo su sforzi costanti (fondo lungo). Sulle sedute a intervalli NON citarla e non inventare spiegazioni sul perché è alta o bassa: per capire la fatica guarda la FC a parità di watt tra un blocco di lavoro e l'altro.
 - Se un dato non si può interpretare con certezza, dillo in una frase invece di proporre una spiegazione.
 - CONFRONTO CON LE VOLTE PRECEDENTI (quando c'è): stessa seduta di SMG o stesso percorso negli ultimi 42 giorni. Per la stessa seduta confronta i blocchi di lavoro: a parità di watt, FC più bassa = la stessa fatica costa meno (progresso); watt più alti con la stessa FC = progresso. Per lo stesso percorso all'aperto conta che vento, temperatura e soste cambiano tutto: indica la tendenza solo se è chiara su più uscite. Differenze di 1-3 battiti o di pochi watt sono rumore: non trarne conclusioni. Cita una o due cifre, non tutta la tabella (lui la vede nell'app).
@@ -1563,6 +1565,14 @@ async function coachActDetail(acts, pl) {
       let t = 0; const seq = [];
       E.build(pl, P).forEach(sc => { for (let k = 0; k < (sc.rep || 1); k++) sc.steps.forEach(stp => { seq.push(hms(t) + '–' + hms(t + stp.d) + ' ' + stp.txt + ' (' + stp.z + ')' + ((sc.rep || 1) > 1 ? ' rip. ' + (k + 1) + '/' + sc.rep : '')); t += stp.d; }); });
       if (seq.length <= 60) out.push('SEQUENZA PREVISTA minuto per minuto (inizio–fine dall\'avvio della seduta):\n' + seq.join('\n'));
+      // media attesa di una ripetizione completa (passi diversi insieme): è il riferimento giusto quando Intervals unisce sotto e sopra soglia in un solo blocco
+      if (pl.sport !== 'run' && pl.sport !== 'walk' && P.ftp) {
+        const exp = [];
+        E.build(pl, P).forEach(sc => { if ((sc.rep || 1) < 2 || sc.steps.length < 2) return;
+          let dw = 0, dt = 0; sc.steps.forEach(stp => { const z = E.ZONES[stp.z]; if (z && z.p) { dw += stp.d * (z.p[0] + z.p[1]) / 2; dt += stp.d; } });
+          if (dt) exp.push('"' + sc.title + '": una ripetizione completa (' + sc.steps.map(stp => hms(stp.d) + ' ' + stp.txt).join(' + ') + ') ha media attesa circa ' + Math.round(dw / dt * P.ftp / 100) + ' W'); });
+        if (exp.length) out.push('MEDIA ATTESA PER RIPETIZIONE (watt Stages, valori centrali dei target):\n' + exp.join('\n'));
+      }
     } catch (e) {}
   }
   for (const a of acts) {
