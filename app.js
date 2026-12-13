@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.76';
+const APP_V = '1.77';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1499,7 +1499,7 @@ const aiSetKey = k => { try { k ? localStorage.setItem(AIK, k) : localStorage.re
 const coachSt = () => (S.coach = S.coach || { model: 'sonnet', auto: true, a: {}, m: {}, qa: [] });
 const coachOn = () => !!aiKey();
 const coachBusy = new Set();
-const COACH_V = 25;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
+const COACH_V = 26;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
 
 const COACH_SYS = `Sei il coach di Fabrizio dentro SMG – SudoMaGodo, la sua app personale di allenamento (bici da strada, MTB/gravel, rulli Tacx con MyWhoosh, corsa). Rispondi sempre in italiano, con tono diretto, concreto e amichevole, come un allenatore che lo conosce. Dai del tu.
 
@@ -1520,6 +1520,8 @@ Affidabilità, regole che non puoi violare:
 - Collaborazione: Fabrizio vuole un supporto utile per migliorare, non avere sempre ragione. Se dai dati emerge che sta sbagliando qualcosa (per esempio va troppo forte nei giorni di fondo, accorcia o salta le sedute chiave, cambia spesso la seduta proposta, trascura recupero o sonno), diglielo con franchezza e con i numeri, e proponi cosa fare. Non dargli ragione per compiacerlo; ma una critica vale solo se è basata sui dati, mai inventata.
 - FATTI VERIFICATI DA SMG: quando ci sono, sono calcolati nel codice sui dati al secondo e hanno la precedenza sui blocchi rilevati da Intervals e sui tuoi calcoli. Usali, citali, non contraddirli.
 - REGOLA PRINCIPALE, prima di tutte: non inventare mai. Ogni numero, giorno, seduta o spiegazione che scrivi deve venire dai dati che ricevi o dalle regole qui sopra. Se qualcosa non è chiaro, non è nei dati o ha più spiegazioni possibili, scrivi chiaramente "non lo so" o "dai dati non si capisce" e, se serve, cosa servirebbe per capirlo. Fabrizio preferisce una risposta più corta e onesta a una completa ma inventata.
+- Confronti col passato (il migliore, il più alto, il più basso, il peggiore, mai così, come al solito, in aumento, in calo): scrivili SOLO se sono già scritti nei FATTI VERIFICATI DA SMG (per il check-in c'è la riga CONFRONTO CON I 14 GIORNI PRECEDENTI). Se non ci sono, non farli: cita il valore e basta.
+- Seduta di oggi: guarda il suo stato. Se è "saltata", Fabrizio ha già deciso di non farla: non dirgli di farla, al massimo commenta la scelta coi dati (riposo in più, cosa viene domani). Se è "fatta", non proporla di nuovo.
 - Usa solo i dati che ti vengono dati. Le sedute dei prossimi giorni sono SOLO quelle dell'elenco "Prossimi giorni": non inventarne altre e non dire che un giorno c'è bici o corsa se l'elenco dice riposo.
 - Per contare le corse usa il conteggio per settimana (lunedì-domenica) che ti viene dato, non finestre mobili.
 - Non contraddire il piano di corsa e le regole di SMG qui sopra. Se un consiglio non è coperto da queste regole, dillo come proposta da valutare, non come regola.
@@ -1618,7 +1620,7 @@ async function aiCall(user, maxTok, thinkOff, opt) {
 // e con le regole; se trova contraddizioni, la bozza viene riscritta una volta sola con l'elenco dei problemi.
 const VERIFY_SYS = `Sei un revisore severo e preciso. Ricevi i DATI che il coach di Fabrizio ha avuto a disposizione, le REGOLE del coach e una BOZZA di risposta.
 Il tuo unico compito: trovare nella bozza le affermazioni che contraddicono i dati o le regole, oppure che non si possono ricavare dai dati (inventate).
-Controlla in particolare: date e giorni della settimana; sedute di oggi e dei prossimi giorni (devono essere quelle dell'elenco "Prossimi giorni secondo SMG"); numeri citati (watt, FC, minuti, conteggio delle corse); chi ha scelto la seduta (SMG o "Decido io"); regole del piano di corsa e del semaforo; ragionamenti rovesciati (es. tratti sopra soglia che "abbassano" una media); FATTI VERIFICATI DA SMG ignorati o contraddetti.
+Controlla in particolare: date e giorni della settimana; sedute di oggi e dei prossimi giorni (devono essere quelle dell'elenco "Prossimi giorni secondo SMG"); numeri citati (watt, FC, minuti, conteggio delle corse); chi ha scelto la seduta (SMG o "Decido io"); regole del piano di corsa e del semaforo; ragionamenti rovesciati (es. tratti sopra soglia che "abbassano" una media); FATTI VERIFICATI DA SMG ignorati o contraddetti; confronti col passato (migliore, più alto, più basso, peggiore, mai, di solito) che non sono scritti nei FATTI VERIFICATI, anche se sembrano veri; seduta di oggi proposta come da fare quando il suo stato è "saltata" o "fatta".
 Non segnalare questioni di stile, consigli ragionevoli o cose che i dati confermano. Nel dubbio, non segnalare.
 Rispondi SOLO con JSON valido, senza altro testo: {"problemi": ["frase breve e precisa per ogni problema"]}. Se non trovi problemi: {"problemi": []}.`;
 async function coachChecked(ctx, ask, maxTok) {
@@ -1668,7 +1670,7 @@ function coachActDay(d) {
   for (const x of [d, E.addDays(d, -1)]) { const ac = coachDayActs(x); if (ac.length) return { day: x, id: COACH_V + ':' + x + ':' + ac.map(a => a.id).join(',') }; }
   return null;
 }
-function coachMornKey(d) { const c = S.checkins[d] || {}; return c.snap && (c.pain || c.note) ? COACH_V + ':' + d + ':' + (c.pain ? 1 : 0) + ':' + (c.note || '') : null; }
+function coachMornKey(d) { const c = S.checkins[d] || {}, p = S.plans[d]; return c.snap && (c.pain || c.note) ? COACH_V + ':' + d + ':' + (c.pain ? 1 : 0) + ':' + (c.note || '') + (p && p.status === 'skipped' ? ':salto' : '') : null; }
 
 // correzione richiesta da Fabrizio per il prossimo commento di quel tipo ('m' check-in, 'a' attività)
 let coachFix = {};
@@ -1719,7 +1721,7 @@ function coachBind(d) {
     const q = inp.value.trim(); if (!q) return; if (coachBusy.has('q')) return;
     const C = coachSt(); const it = { q, at: Date.now() }; C.qa = (C.qa || []).concat(it).slice(-10); inp.value = ''; save(); coachRedraw(d);
     coachBusy.add('q');
-    (async () => { const ad = coachActDay(d); let det = ''; if (ad) { try { det = await coachActDetail(coachDayActs(ad.day), S.plans[ad.day]); } catch (e) {} } return coachChecked(coachCtx(d) + coachErrCtx() + (det ? '\n\nUltima attività (' + ad.day + ') nel dettaglio:\n' + det : '') + '\n\nSeduta che SMG propone oggi: ' + coachToday(d), 'Domanda di Fabrizio: ' + q, 700); })()
+    (async () => { const ad = coachActDay(d); let det = ''; if (ad) { try { det = await coachActDetail(coachDayActs(ad.day), S.plans[ad.day]); } catch (e) {} } return coachChecked(coachCtx(d) + coachCiFacts(d) + coachErrCtx() + (det ? '\n\nUltima attività (' + ad.day + ') nel dettaglio:\n' + det : '') + '\n\nSeduta che SMG propone oggi: ' + coachToday(d), 'Domanda di Fabrizio: ' + q, 700); })()
       .then(r => { it.t = r.t; it.chk = r.chk; }).catch(e => { it.err = aiErr(e); }).finally(() => { coachBusy.delete('q'); save(); coachRedraw(d); });
   };
   go.onclick = send; inp.onkeydown = e => { if (e.key === 'Enter') send(); };
@@ -1824,7 +1826,28 @@ function coachPlanTxt(pl) {
 }
 function coachToday(d) {
   const p = S.plans[d]; if (!p || p.rest || !p.tid || !E.TEMPLATES[p.tid]) return p && p.rest ? 'riposo' : 'nessuna';
-  return coachPlanTxt(p) + (p.reasons && p.reasons.length ? '. Motivi: ' + p.reasons.join('; ') : '');
+  const st = p.status === 'skipped' ? '. STATO: SALTATA, Fabrizio ha già scelto "Oggi salto": oggi non la fa' : p.status === 'done' ? '. STATO: GIÀ FATTA' : '. Stato: da fare';
+  return coachPlanTxt(p) + (p.reasons && p.reasons.length ? '. Motivi: ' + p.reasons.join('; ') : '') + st;
+}
+// confronto del check-in di oggi coi 14 giorni precedenti, calcolato nel codice: il coach non deve contare a occhio
+// (13/12: "FC a riposo 46, la migliore degli ultimi 14 giorni" quando il 30/11 era 45)
+function coachCiFacts(d) {
+  const c = S.checkins[d] || {}, L = [];
+  [['hrv', 'HRV', 1, ''], ['rhr', 'FC a riposo', -1, ''], ['sleep', 'punteggio sonno', 1, ''], ['sleepH', 'ore di sonno', 1, ' h']].forEach(([k, nm, dir, u]) => {
+    if (c[k] == null) return;
+    const prev = []; for (let i = 1; i <= 14; i++) { const x = E.addDays(d, -i), v = (S.checkins[x] || {})[k]; if (v != null) prev.push({ x, v }); }
+    if (prev.length < 5) return;
+    const v = c[k], better = prev.filter(p => dir > 0 ? p.v > v : p.v < v), same = prev.filter(p => p.v === v);
+    const best = prev.reduce((a, p) => (dir > 0 ? p.v > a.v : p.v < a.v) ? p : a), worst = prev.reduce((a, p) => (dir > 0 ? p.v < a.v : p.v > a.v) ? p : a);
+    const sorted = prev.map(p => p.v).sort((a, b) => a - b), med = sorted[Math.floor(sorted.length / 2)];
+    let t = nm + ' ' + v + u + ': ';
+    if (!better.length && !same.length) t += 'valore ' + (dir > 0 ? 'più alto' : 'più basso') + ' di tutti i ' + prev.length + ' giorni precedenti (il migliore prima era ' + best.v + u + ' il ' + best.x + ')';
+    else if (!better.length) t += 'uguale al migliore dei ' + prev.length + ' giorni precedenti (' + same.map(p => p.x).join(', ') + '), non migliore';
+    else t += 'NON è il migliore: in ' + better.length + ' dei ' + prev.length + ' giorni precedenti era ' + (dir > 0 ? 'più alto' : 'più basso') + ' (il migliore: ' + best.v + u + ' il ' + best.x + ')';
+    t += '; peggiore ' + worst.v + u + ' il ' + worst.x + '; valore centrale (mediana) ' + med + u + '.';
+    L.push(t);
+  });
+  return L.length ? '\n\nFATTI VERIFICATI DA SMG, CONFRONTO CON I 14 GIORNI PRECEDENTI (calcolato nel codice; per HRV, sonno: più alto è meglio; per FC a riposo: più bassa è meglio). Ogni confronto col passato che fai deve venire da qui:\n' + L.join('\n') : '';
 }
 // genera ciò che manca (un compito per volta), poi ridisegna solo la card
 function coachFill(d, manual) {
@@ -1835,7 +1858,7 @@ function coachFill(d, manual) {
     const c = S.checkins[d] || {}; coachBusy.add('m');
     const ask = 'Check-in di stamattina: ' + (c.pain ? 'ha segnalato un dolore o acciacco. ' : '') + (c.note ? 'Nota: "' + c.note + '". ' : '') +
       'Seduta che SMG propone oggi: ' + coachToday(d) + '.\nDimmi come regolarmi oggi (seduta e, se riguarda il piede, la corsa rispetto al piano di ripresa). Se la nota non basta per capire, fammi una domanda precisa.';
-    coachChecked(coachCtx(d) + coachErrCtx(), ask + coachFixAsk('m'), 450).then(r => { C.m[d] = { k: mk, t: r.t, chk: r.chk, at: Date.now() }; coachFixDone('m'); }).catch(e => { C.m[d] = { k: mk, err: aiErr(e), sess: COACH_SESS }; })
+    coachChecked(coachCtx(d) + coachCiFacts(d) + coachErrCtx(), ask + coachFixAsk('m'), 450).then(r => { C.m[d] = { k: mk, t: r.t, chk: r.chk, at: Date.now() }; coachFixDone('m'); }).catch(e => { C.m[d] = { k: mk, err: aiErr(e), sess: COACH_SESS }; })
       .finally(() => { coachBusy.delete('m'); save(); coachRedraw(d); coachFill(d); });
     return;
   }
@@ -2386,7 +2409,7 @@ const GUIDE = [
     <li><b>Corsa</b>: riattivala quando la fascite lo permette. Fasi: cammino e corsa, corsa facile, completa. Ogni fase ha le sue sedute: nella <b>corsa facile</b> fondo, fondo in crescendo, corsa nel verde (terreno morbido) e passo corto e veloce (cadenza alta, utile per il piede); nella <b>completa</b> anche andature e allunghi, progressivo, ripetute lunghe in sweet spot, salite brevi, soglia, piramide e VO2max. Tempi da concordare con chi ti segue. Il passaggio di fase lo decidi tu nel Profilo. Piano di ripresa attuale: fino a metà dicembre 2 corse a settimana da 30–40′ facili; seconda metà di dicembre 2–3, una fino a 45–50′; inizio gennaio, solo se lo vuoi, test di corsa e fase completa. Per ora la corsa è un diversivo per il fondo, non per la qualità: conta che il piede stia bene, e restare allo stesso gradino anche a lungo va benissimo. Quando i criteri sono soddisfatti, il coach ti propone il gradino successivo; decidi tu. Si sale solo se i primi passi del mattino dopo non peggiorano, nessun fastidio dura e il gradino regge per 2 settimane; con un fastidio lieve si resta al gradino o si scende, ci si ferma solo con dolore forte o che peggiora. SMG punta a 2 corse a settimana e, se ne mancano, le propone con più insistenza nei giorni di fondo verso la fine della settimana; una corsa facile il giorno prima di una seduta chiave va bene. Una corsa scelta da te va al posto di un giorno di fondo, mai al posto di una seduta chiave o media, mai il giorno dopo un'altra corsa. Se la corsa ti sembra poca per il fiato, aggiungi 30–45′ di bici facile <b>dopo</b> la corsa, mai prima, e non il giorno prima di una seduta chiave se ti lascia le gambe pesanti. Per cuore e fiato 35–45′ di corsa facile valgono circa 50–70′ di bici facile; per piede e tendini no, ed è il piede a decidere i tempi della ripresa.</li>
     <li><b>Obiettivi della corsa</b>: i percorsi sono collinari, quindi il passo non dice quanto stai spingendo. Le sedute di corsa usano la <b>FC di soglia della corsa</b>: fondo sotto un tetto di battiti, tempo, sweet spot e soglia in una fascia di battiti (con l'RPE accanto); le ripetute brevi e forti (VO2max, 30/30, salite brevi) vanno a <b>RPE</b>, perché il cuore non fa in tempo a salire, e sul Fenix arrivano senza obiettivo. Su Intervals tieni aggiornata la FC di soglia della corsa: è quella che il Fenix usa per le fasce.</li>
     <li><b>Avviare la seduta di corsa sul Fenix</b>: Start → Corsa, poi tieni premuto Menu → Allenamento → Allenamenti (o Calendario allenamenti) → la seduta SMG → <b>Esegui allenamento</b>, e solo allora Start. Prima del via in alto devi vedere il primo passo (per esempio "Corsa molto facile 8:00"); se no parte una corsa libera, senza avvisi né fine seduta. Meglio selezionarla all'aperto, subito prima di partire: se la schermata resta ferma a lungo l'orologio può tornare al quadrante e perdere la seduta.</li>
-    <li><b>Coach AI</b>: con una chiave API di Anthropic (Profilo → Coach AI, poi <b>Salva e prova</b>: il riquadro verde "Collegato" conferma che funziona, quello rosso dice il motivo) in Oggi compare la card <b>Il coach</b>. Fa tre cose: commenta da solo le attività di oggi o di ieri appena arrivano da Intervals (interruttore <b>Commento automatico</b>); se nel check-in segni un dolore o scrivi una <b>nota per il coach</b> (es. "piede rigido ai primi passi") ti dice come regolarti; risponde alle domande che scrivi in fondo alla card (la risposta resta visibile fino a fine giornata, oppure la togli con <b>Nascondi</b>). Conosce le ultime due settimane, le corse della settimana, le proposte di SMG per i prossimi 4 giorni e il piano di ripresa della corsa; per commentare un'attività legge da Intervals il dettaglio completo (potenza, NP, FC, deriva, zone e i singoli blocchi) e lo confronta blocco per blocco con la seduta prevista (abbinando i blocchi per minuto di inizio, perché Intervals a volte unisce due passi in uno o ne spezza uno in due, e in quel caso te lo dice chiaramente), e ha l'ordine di non contraddirlo e di non inventare dati. Non cambia mai la seduta: per cambiarla ti indica Alternative, Decido io o Oggi salto. Se qualcosa va storto la card mostra il motivo con <b>Riprova</b>; al massimo due tentativi automatici per commento, e i commenti già fatti non si ripagano riaprendo l'app. Ogni risposta costa una frazione di centesimo; la chiave resta solo sul telefono e non va nei backup. Ogni risposta passa da un <b>controllo automatico</b>: un secondo modello, economico, la confronta con i dati e con le regole (giorni, sedute dei prossimi giorni, numeri, corse, piano), e se trova contraddizioni la fa riscrivere una volta. Sotto ogni risposta vedi "✓ controllato sui dati" oppure "✓ corretto dopo il controllo automatico". I fatti principali (watt e FC di ogni blocco rispetto all'atteso, minuti sopra il tetto nella corsa, segnale perso) li calcola SMG nel codice e li passa al coach come <b>fatti verificati</b>, così non deve fare conti. Se trovi comunque un errore, tocca <b>Segnala errore</b> sotto la risposta e scrivi in due parole cosa non va: il commento viene rifatto tenendone conto, e il coach vede gli ultimi errori segnalati per non ripeterli (restano anche nel backup). Nel Profilo puoi scegliere il modello: Sonnet (normale), Haiku (costa meno, ragiona peggio) o Opus (il più accurato, costa sensibilmente di più).</li>
+    <li><b>Coach AI</b>: con una chiave API di Anthropic (Profilo → Coach AI, poi <b>Salva e prova</b>: il riquadro verde "Collegato" conferma che funziona, quello rosso dice il motivo) in Oggi compare la card <b>Il coach</b>. Fa tre cose: commenta da solo le attività di oggi o di ieri appena arrivano da Intervals (interruttore <b>Commento automatico</b>); se nel check-in segni un dolore o scrivi una <b>nota per il coach</b> (es. "piede rigido ai primi passi") ti dice come regolarti; risponde alle domande che scrivi in fondo alla card (la risposta resta visibile fino a fine giornata, oppure la togli con <b>Nascondi</b>). Conosce le ultime due settimane, le corse della settimana, le proposte di SMG per i prossimi 4 giorni e il piano di ripresa della corsa; per commentare un'attività legge da Intervals il dettaglio completo (potenza, NP, FC, deriva, zone e i singoli blocchi) e lo confronta blocco per blocco con la seduta prevista (abbinando i blocchi per minuto di inizio, perché Intervals a volte unisce due passi in uno o ne spezza uno in due, e in quel caso te lo dice chiaramente), e ha l'ordine di non contraddirlo e di non inventare dati. Non cambia mai la seduta: per cambiarla ti indica Alternative, Decido io o Oggi salto. Se qualcosa va storto la card mostra il motivo con <b>Riprova</b>; al massimo due tentativi automatici per commento, e i commenti già fatti non si ripagano riaprendo l'app. Ogni risposta costa una frazione di centesimo; la chiave resta solo sul telefono e non va nei backup. Ogni risposta passa da un <b>controllo automatico</b>: un secondo modello, economico, la confronta con i dati e con le regole (giorni, sedute dei prossimi giorni, numeri, corse, piano), e se trova contraddizioni la fa riscrivere una volta. I confronti col passato ("il valore migliore degli ultimi 14 giorni" e simili) li calcola SMG, non il coach: lui può solo citarli. Se hai scelto <b>Oggi salto</b>, il commento del check-in si rifà sapendolo. Sotto ogni risposta vedi "✓ controllato sui dati" oppure "✓ corretto dopo il controllo automatico". I fatti principali (watt e FC di ogni blocco rispetto all'atteso, minuti sopra il tetto nella corsa, segnale perso) li calcola SMG nel codice e li passa al coach come <b>fatti verificati</b>, così non deve fare conti. Se trovi comunque un errore, tocca <b>Segnala errore</b> sotto la risposta e scrivi in due parole cosa non va: il commento viene rifatto tenendone conto, e il coach vede gli ultimi errori segnalati per non ripeterli (restano anche nel backup). Nel Profilo puoi scegliere il modello: Sonnet (normale), Haiku (costa meno, ragiona peggio) o Opus (il più accurato, costa sensibilmente di più).</li>
     <li><b>Sedute chiave</b>: le sedute dure (livello Duro e Molto duro), i test FTP e, nella settimana di scarico, l'unica seduta media hanno una stella gialla: in Oggi l'etichetta <b>Seduta chiave</b> e un bordo dorato, nel Diario la stella accanto al nome. Sono quelle da non saltare: se il tempo è poco si accorcia il fondo degli altri giorni. Col semaforo arancione una seduta chiave dura non viene proposta (l'arancione consente al massimo una seduta media): slitta, e SMG la ripropone al primo giorno verde. Col rosso o quando stai male si saltano.</li>
     <li><b>Livello delle corse</b>: per decidere quanto è stata dura una corsa SMG guarda la frequenza cardiaca rispetto alla FC di soglia della corsa, non l'intensità di Intervals, che può venire dalla potenza stimata dal polso o da soglie di corsa vecchie.</li>
     <li><b>La tua settimana</b>: giorni attivi, giorni lunghi, durata massima e ora in cui esci di solito (serve per buio e meteo).</li>
