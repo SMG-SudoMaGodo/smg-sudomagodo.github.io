@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.74';
+const APP_V = '1.75';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1711,7 +1711,7 @@ function coachHTML(d) {
   return '<div class="card coach" id="coachCard"><h3>' + ico('coach') + 'Il coach</h3>' + (parts.join('') || '<p class="mut" style="font-size:13px;margin:0 0 10px">Qui il coach commenta le tue attività e, se nel check-in segnali un dolore o scrivi una nota, ti dice come regolarti. Puoi anche fargli una domanda.</p>') +
     '<div class="cask"><input id="cQ" placeholder="Chiedi al coach…" maxlength="300" autocomplete="off"><button class="btn hot sm" id="cGo" aria-label="Invia">' + ico('send') + '</button></div></div>';
 }
-function coachRedraw(d) { const el = document.getElementById('coachCard'); if (!el) return; const q = (document.getElementById('cQ') || {}).value || ''; el.outerHTML = coachHTML(d); const n = document.getElementById('cQ'); if (n) n.value = q; coachBind(d); }
+function coachRedraw(d) { const el = document.getElementById('coachCard'); if (!el) return; const o = document.getElementById('cQ'), q = (o || {}).value || '', foc = o && document.activeElement === o, pos = foc ? o.selectionStart : 0; el.outerHTML = coachHTML(d); const n = document.getElementById('cQ'); if (n) { n.value = q; if (foc) { n.focus({ preventScroll: true }); try { n.setSelectionRange(pos, pos); } catch (e) {} } } coachBind(d); }
 function coachBind(d) {
   const go = document.getElementById('cGo'), inp = document.getElementById('cQ'); if (!go) return;
   const send = () => {
@@ -2787,10 +2787,20 @@ window.addEventListener('popstate', e => {
 history.replaceState({ view: 'oggi' }, '');
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => go(b.dataset.v));
 
+let renderLater = false;
 function render() {
   grabCI();
+  // mentre scrivi in un campo di Oggi (valori e nota del check-in, domanda al coach) non si ridisegna: sul telefono la tastiera
+  // si chiuderebbe a ogni aggiornamento automatico. Si ridisegna appena esci dal campo.
+  const fe = document.activeElement;
+  if (view === 'oggi' && fe && fe.id && /^(ci_|cQ$)/.test(fe.id) && fe.type !== 'checkbox' && document.getElementById('v-oggi').contains(fe)) { renderLater = true; return; }
+  renderLater = false;
+  // se stavi scrivendo in un campo (nota per il coach, valori del check-in, domanda al coach) e la schermata si ridisegna
+  // da sola (dati della notte, meteo, sincronizzazione), il campo torna attivo con il cursore dove era (13/12)
+  const ae = document.activeElement, keep = ae && ae.id && /^(INPUT|TEXTAREA)$/.test(ae.tagName) && ae.type !== 'checkbox' ? { id: ae.id, a: ae.selectionStart, b: ae.selectionEnd } : null;
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 'v-' + view));
   if (view === 'oggi') renderOggi(); else if (view === 'diario') renderDiario(); else renderProfilo();
+  if (keep) { const el = document.getElementById(keep.id); if (el && el !== document.activeElement) { el.focus({ preventScroll: true }); try { el.setSelectionRange(keep.a, keep.b); } catch (e) {} } }
 }
 
 /* ------------------------------------------------------------------ */
@@ -2820,6 +2830,7 @@ setInterval(() => {
   const d = today(); S.icu.nightTries = { [d]: ((S.icu.nightTries || {})[d] || 0) + 1 };
   icuSync(true);
 }, 60e3);
+document.addEventListener('focusout', () => { if (renderLater) setTimeout(() => { const fe = document.activeElement; if (renderLater && !(fe && fe.id && /^(ci_|cQ$)/.test(fe.id))) render(); }, 150); });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
   if (today() !== lastDay) { lastDay = today(); editCI = false; ciDraft = null; }
