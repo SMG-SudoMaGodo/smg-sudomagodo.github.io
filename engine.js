@@ -255,10 +255,10 @@ const T = [
     } },
 
   { id: 'sfr', name: 'Forza resistente (SFR)', level: 3, sports: BIKE, dur: [50, 120],
-    desc: 'Blocchi a cadenza bassa (50-60 rpm) e ritmo tempo, seduto col busto fermo: forza specifica per la pedalata, la base dell\'inverno. Fuori si fanno in salita. Se senti le ginocchia, alza a 65-70 rpm.',
+    desc: 'Blocchi a cadenza bassa (50-60 rpm) e ritmo tempo, seduto col busto fermo: forza specifica per la pedalata, la base dell\'inverno. Fuori si fanno in salita. Sui rulli in ERG il rapporto non aggiunge forza: i watt li tiene il rullo, la cadenza bassa la scegli tu (rapporto lungo, volano più fluido). Se senti le ginocchia, alza a 65-70 rpm.',
     build(D, s) {
       const L = D >= 90 ? 8 : 6, n = clamp(Math.floor((D - 25) / (L + 4)), 3, 6);
-      return assemble(D, s, warmup(s, 12), [sec('SFR', [st('Z3', L, s === 'indoor' ? 'Rapporto duro, seduto, busto fermo' : 'In salita, rapporto duro, seduto', [50, 60]), st('Z2', 4, 'Agile per sciogliere', [90, 100])], n)], 8);
+      return assemble(D, s, warmup(s, 12), [sec('SFR', [st('Z3', L, s === 'indoor' ? 'ERG: i watt li tiene il rullo, scendi tu a 50-60 rpm; seduto, busto fermo' : 'In salita, rapporto duro, seduto', [50, 60]), st('Z2', 4, 'Agile per sciogliere', [90, 100])], n)], 8);
     } },
   { id: 'ss_surges', name: 'Sweet spot con strappi', level: 3, sports: ['indoor', 'road'], dur: [55, 110],
     desc: 'Sweet spot interrotto ogni 2 minuti da uno strappo di 15 secondi in piedi: come in gruppo o su uno strappo, rilanci e poi torni subito al ritmo senza mollare.',
