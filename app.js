@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.79';
+const APP_V = '1.80';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1499,7 +1499,7 @@ const aiSetKey = k => { try { k ? localStorage.setItem(AIK, k) : localStorage.re
 const coachSt = () => (S.coach = S.coach || { model: 'sonnet', auto: true, a: {}, m: {}, qa: [] });
 const coachOn = () => !!aiKey();
 const coachBusy = new Set();
-const COACH_V = 27;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
+const COACH_V = 28;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
 
 const COACH_SYS = `Sei il coach di Fabrizio dentro SMG – SudoMaGodo, la sua app personale di allenamento (bici da strada, MTB/gravel, rulli Tacx con MyWhoosh, corsa). Rispondi sempre in italiano, con tono diretto, concreto e amichevole, come un allenatore che lo conosce. Dai del tu.
 
@@ -1556,7 +1556,7 @@ function coachCtx(d) {
   { const gg = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'], ord = [1, 2, 3, 4, 5, 6, 0];
     L.push('Settimana tipo dal Profilo: ' + ord.map(i => { const c = (P.days || {})[i] || {}; return gg[i] + ' ' + (c.on ? 'allenamento fino a ' + c.max + '′' + (c.long ? ' (giorno lungo)' : '') : 'RIPOSO'); }).join('; ') + '.'); }
   const bw = E.blockWeek(P, d), th = E.blockTheme(P, d);
-  L.push('Blocco ' + (th.name || th.short || th.id) + ': ' + (bw === 3 ? 'settimana di scarico' : 'costruzione ' + (bw + 1) + '/3') + '; prossimo scarico dal ' + E.nextDeload(P, d) + '.');
+  L.push('Blocco ' + (th.name || th.short || th.id) + ': ' + (bw === 3 ? 'settimana di scarico in corso (dal ' + E.monday(d) + ' al ' + E.addDays(E.monday(d), 6) + '); il prossimo scarico sarà dal ' + E.nextDeload(P, E.addDays(E.monday(d), 7)) : 'costruzione ' + (bw + 1) + '/3; prossimo scarico dal ' + E.nextDeload(P, d)) + '.');
   const rd = E.readiness(S.checkins, d); if (rd) L.push('Semaforo di oggi: ' + ({ green: 'verde', yellow: 'arancione', red: 'rosso' }[rd.light] || rd.light) + ' (punteggio ' + rd.score + '/100).');
   L.push('Ultimi 14 giorni, un giorno per riga: data | check-in | seduta proposta da SMG | attività registrate');
   for (let k = 14; k >= 0; k--) {
@@ -1801,18 +1801,28 @@ function coachFacts(a, pl, ws, gaps, x) {
   // seduta strutturata di SMG fatta così com'era (non "Decido io"), bici con potenza: blocco per blocco, rispetto alla media attesa
   if (pl && !pl.rest && !pl.free && pl.tid && E.TEMPLATES[pl.tid] && pl.sport === a.sport && a.sport !== 'run' && a.sport !== 'walk' && W && P.ftp) {
     let t = 0; const rows = [];
+    // per ripetizione: i passi di lavoro consecutivi formano una finestra, i recuperi la chiudono (14/12: SFR 3×(6′ Z3 + 4′ Z2) misurata
+    // come un blocco unico di 30′ con dentro i recuperi, 185 W "nei blocchi" quando le ripetizioni erano a 202 W)
+    const isHard = st => /^(Z4|Z5|Z6|Z7|O4|SS|Z3)/.test(st.z);
     E.build(pl, P).forEach(sc => {
-      const len = sc.steps.reduce((q, st) => q + st.d, 0) * (sc.rep || 1), t0 = t, t1 = t + len; t = t1;
-      // blocco di lavoro: almeno metà del tempo da medio in su (esclude riscaldamento e defaticamento con brevi allunghi)
-      const hard = sc.steps.filter(st => /^(Z4|Z5|Z6|Z7|O4|SS|Z3)/.test(st.z)).reduce((q, st) => q + st.d, 0), all = sc.steps.reduce((q, st) => q + st.d, 0), work = all && hard / all >= 0.5;
-      if (!work || len < 120) return;
-      let dw = 0, dt = 0; sc.steps.forEach(st => { const z = E.ZONES[st.z]; if (z && z.p) { dw += st.d * (z.p[0] + z.p[1]) / 2; dt += st.d; } });
-      const exp = dt ? dw / dt * P.ftp / 100 : null, w = avg(W, t0 + 10, t1 - 10, true);
-      rows.push({ title: sc.title, t0, t1, w, exp, hr: avg(H, t0 + 10, t1 - 10), cad: avg(C, t0 + 10, t1 - 10, true), gap: (gaps || []).some(g => g[0] < t1 && g[0] + g[1] > t0) });
+      const all = sc.steps.reduce((q, st) => q + st.d, 0), hard = sc.steps.filter(isHard).reduce((q, st) => q + st.d, 0), reps = sc.rep || 1;
+      // sezione di lavoro: almeno metà del tempo da medio in su (esclude riscaldamento e defaticamento con brevi allunghi)
+      if (!all || hard / all < 0.5) { t += all * reps; return; }
+      // i passi di lavoro di fila (anche a cavallo di due ripetizioni, come nell'over-under) restano una finestra sola
+      const out = []; let g = null;
+      const flush = () => { if (g && g.t1 - g.t0 >= 120) out.push(g); g = null; };
+      for (let r = 0; r < reps; r++) sc.steps.forEach(st => {
+        if (isHard(st)) { if (!g) g = { t0: t, t1: t, dw: 0, dt: 0 }; g.t1 = t + st.d; if (st.cad) g.cad = st.cad; const z = E.ZONES[st.z]; if (z && z.p) { g.dw += st.d * (z.p[0] + z.p[1]) / 2; g.dt += st.d; } }
+        else flush();
+        t += st.d;
+      });
+      flush();
+      out.forEach((g, k) => rows.push({ title: sc.title + (out.length > 1 ? ' ' + (k + 1) + '/' + out.length : ''), t0: g.t0, t1: g.t1, w: avg(W, g.t0 + 10, g.t1 - 10, true), exp: g.dt ? g.dw / g.dt * P.ftp / 100 : null,
+        hr: avg(H, g.t0 + 10, g.t1 - 10), cad: avg(C, g.t0 + 10, g.t1 - 10, true), cadT: g.cad, gap: (gaps || []).some(q => q[0] < g.t1 && q[0] + q[1] > g.t0) }));
     });
     if (rows.length) {
-      L.push('Blocchi di lavoro della seduta prevista, misurati sui dati al secondo (finestre dall\'avvio della registrazione, allineamento approssimato di qualche secondo; esclusi i secondi senza segnale):');
-      rows.forEach(r => L.push('- ' + r.title + ' (' + hms(r.t0) + '–' + hms(r.t1) + '): ' + R(r.w) + ' W' + (r.exp ? ' contro ' + R(r.exp) + ' W attesi (' + (r.w ? (r.w >= r.exp ? '+' : '') + Math.round((r.w / r.exp - 1) * 100) + '%' : '-') + ')' : '') + ', FC media ' + R(r.hr) + ', cadenza ' + R(r.cad) + (r.gap ? ', con segnale perso dentro il blocco' : '')));
+      L.push('Blocchi di lavoro della seduta prevista, una riga per ripetizione e senza i recuperi, misurati sui dati al secondo (finestre dall\'avvio della registrazione, allineamento approssimato di qualche secondo; esclusi i secondi senza segnale):');
+      rows.forEach(r => L.push('- ' + r.title + ' (' + hms(r.t0) + '–' + hms(r.t1) + '): ' + R(r.w) + ' W' + (r.exp ? ' contro ' + R(r.exp) + ' W attesi (' + (r.w ? (r.w >= r.exp ? '+' : '') + Math.round((r.w / r.exp - 1) * 100) + '%' : '-') + ')' : '') + ', FC media ' + R(r.hr) + ', cadenza ' + R(r.cad) + (r.cadT ? ' (prevista ' + r.cadT[0] + '-' + r.cadT[1] + (r.cad && r.cad > r.cadT[1] + 5 ? ', PIÙ ALTA del previsto' : r.cad && r.cad < r.cadT[0] - 5 ? ', più bassa del previsto' : '') + ')' : '') + (r.gap ? ', con segnale perso dentro il blocco' : '')));
       const f = rows[0], l = rows[rows.length - 1];
       if (rows.length > 1 && f.w && l.w && f.hr && l.hr) L.push('Dal primo all\'ultimo blocco: watt ' + (l.w >= f.w ? '+' : '') + Math.round(l.w - f.w) + ' W, FC ' + (l.hr >= f.hr ? '+' : '') + Math.round(l.hr - f.hr) + ' battiti' + (f.cad && l.cad ? ', cadenza ' + (l.cad >= f.cad ? '+' : '') + Math.round(l.cad - f.cad) + ' rpm' : '') + '.');
     }
