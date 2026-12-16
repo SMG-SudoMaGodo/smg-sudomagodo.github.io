@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.81';
+const APP_V = '1.82';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -964,7 +964,7 @@ async function cmpDetail(id) {
   const avg = k => T ? w.reduce((s, i) => s + (+i[k] || 0) * (i.moving_time || i.elapsed_time), 0) / T : null;
   const rpe = +(x.icu_rpe || x.perceived_exertion || 0) || null;
   return cmpCache[id] = { t: x.moving_time || x.elapsed_time, spd: x.average_speed, w: x.icu_average_watts || x.average_watts, hr: x.average_heartrate, rpe,
-    wW: T ? avg('average_watts') : null, wHr: T ? avg('average_heartrate') : null, wMin: T / 60, wN: w.length };
+    wW: T ? avg('average_watts') : null, wHr: T ? avg('average_heartrate') : null, wSpd: T ? avg('average_speed') : null, wMin: T / 60, wN: w.length };
 }
 // traccia GPS ridotta (al massimo 150 punti) dallo stream latlng di Intervals; null se non c'è
 const trackCache = {};
@@ -1024,8 +1024,10 @@ function compareHTML(c) {
 function compareText(c) {
   if (!c || !c.kind || !c.rows) return '';
   const run = c.me.a.sport === 'run' || c.me.a.sport === 'walk', sed = c.kind === 'seduta';
-  return 'CONFRONTO CON LE VOLTE PRECEDENTI (' + c.label + '; la prima riga è questa attività):\n' + c.rows.map(x => x.err ? x.d + ': non leggibile' :
-    x.d + (x.me ? ' (questa)' : '') + ': ' + (sed ? 'blocchi di lavoro ' + rr(x.wW) + ' W, FC ' + rr(x.wHr) + ' (' + x.wN + ' blocchi, ' + Math.round(x.wMin || 0) + ' min)' :
+  return 'CONFRONTO CON LE VOLTE PRECEDENTI (' + c.label + '; la prima riga è questa attività' + (run ? '; corsa: confronta FC e passo, i watt del Fenix non servono a giudicare' : '') + '):\n' + c.rows.map(x => x.err ? x.d + ': non leggibile' :
+    // 16/12: "(4 blocchi, 14 min)" letto dal coach come "4 blocchi da 14′": ora il totale è scritto per esteso; nella corsa prima FC e passo
+    x.d + (x.me ? ' (questa)' : '') + ': ' + (sed ? 'blocchi di lavoro rilevati da Intervals: ' + x.wN + ' blocchi per ' + Math.round(x.wMin || 0) + ' min IN TOTALE; media dei blocchi ' +
+      (run ? 'FC ' + rr(x.wHr) + ', passo ' + (x.wSpd ? paceTxt(x.wSpd) : '-') + ', watt Fenix ' + rr(x.wW) : rr(x.wW) + ' W, FC ' + rr(x.wHr)) :
       'tempo ' + hms(x.t) + ', ' + (run ? 'passo ' + paceTxt(x.spd) : n1((x.spd || 0) * 3.6) + ' km/h') + ', ' + rr(x.w) + ' W, FC ' + rr(x.hr)) + ', RPE ' + (x.rpe || '-')).join('\n');
 }
 // buchi nel segnale del misuratore di potenza: tratti di almeno 3 s con watt a zero o mancanti, mentre prima e dopo si pedalava
@@ -1499,7 +1501,7 @@ const aiSetKey = k => { try { k ? localStorage.setItem(AIK, k) : localStorage.re
 const coachSt = () => (S.coach = S.coach || { model: 'sonnet', auto: true, a: {}, m: {}, qa: [] });
 const coachOn = () => !!aiKey();
 const coachBusy = new Set();
-const COACH_V = 29;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
+const COACH_V = 30;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
 
 const COACH_SYS = `Sei il coach di Fabrizio dentro SMG – SudoMaGodo, la sua app personale di allenamento (bici da strada, MTB/gravel, rulli Tacx con MyWhoosh, corsa). Rispondi sempre in italiano, con tono diretto, concreto e amichevole, come un allenatore che lo conosce. Dai del tu.
 
@@ -1832,6 +1834,9 @@ function coachFacts(a, pl, ws, gaps, x) {
   if (a.sport === 'run' && H && H.length > 300) {
     const cap = Math.round(0.89 * (P.lthrRun || P.lthr)), over = H.filter(v => v > cap).length, half = Math.floor(H.length / 2);
     L.push('Corsa: tetto del fondo ' + cap + ' bpm (89% della soglia di corsa ' + (P.lthrRun || P.lthr) + '); secondi sopra il tetto ' + over + ' (' + Math.round(over / 60) + ' min); FC media prima metà ' + R(avg(H, 0, half)) + ', seconda metà ' + R(avg(H, half, H.length)) + '; FC max ' + R(Math.max(...H.filter(v => v != null))) + '.');
+    // dove: tratti sopra il tetto (uniti se a meno di 30 s), al minuto dall'avvio
+    const segs = []; H.forEach((v, k) => { if (v > cap) { const g = segs[segs.length - 1]; if (g && k - g[1] <= 30) g[1] = k; else segs.push([k, k]); } });
+    if (segs.length) L.push('Tratti sopra il tetto (minuto dall\'avvio): ' + segs.slice(0, 5).map(g => Math.floor(g[0] / 60) + '′' + (g[1] - g[0] >= 60 ? '–' + Math.ceil(g[1] / 60) + '′' : '') + ' (' + (g[1] - g[0] + 1) + ' s)').join(', ') + (segs.length > 5 ? ' e altri ' + (segs.length - 5) : '') + '; durata della corsa ' + Math.round(H.length / 60) + ' min.');
     if (pl && !pl.rest && pl.dur) L.push('Durata: ' + Math.round((x.moving_time || x.elapsed_time || 0) / 60) + ' min contro ' + pl.dur + ' previsti' + (pl.free ? ' (durata scelta da lui con "Decido io")' : '') + '.');
   }
   return L.length ? 'FATTI VERIFICATI DA SMG (calcolati nel codice sui dati al secondo: sono corretti, usali così come sono e non ricalcolarli diversamente):\n' + L.join('\n') : '';
