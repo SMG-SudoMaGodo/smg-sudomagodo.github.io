@@ -1040,6 +1040,8 @@ function propose(state, date, opts) {
     if (dark) {
       if (s === 'road') x *= 0.02;
       if (s === 'mtb') x *= (bad >= 1 || (coldSlot != null && coldSlot < 5) || (wx && wx.wind >= 35)) ? 0.03 : 0.25;
+      // seduta media o dura col buio: fuori no, sui rulli (18/12: fartlek collinare in MTB proposto per lunedì alle 18, a notte fatta)
+      if (level >= 3 && (s === 'mtb' || s === 'road') && sportAllowed(P, 'indoor')) x *= 0.01;
       if (s === 'run') x *= 0.7;
     } else if (dusk && (s === 'road' || s === 'mtb')) x *= s === 'road' ? 0.5 : 0.85;
     if (ctx.recent[0] === s) x *= 0.55;
