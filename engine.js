@@ -177,7 +177,7 @@ const T = [
   { id: 'free_ride', name: 'Sudo ma godo', level: 2, sports: OUT, dur: [75, 150], long: true,
     desc: "L'uscita che dà il nome all'app: niente numeri da inseguire, pedali a sensazione e ti godi il giro. Accetta la sfida del giorno, se ti va.",
     build(D, s) { return [warmup(s, 10), sec('Libera', [st('MIX', D - 18, 'A sensazione')]), cooldown(s, 8)]; } },
-  { id: 'long_run', name: 'Lungo lento', level: 2, sports: ['run'], dur: [55, 90], runStage: 3, long: true,
+  { id: 'long_run', name: 'Lungo lento', level: 2, sports: ['run'], dur: [55, 90], runStage: 4, long: true,
     desc: 'Corsa lunga e tranquilla, con gli ultimi minuti un filo più decisi se ti senti bene.',
     build(D, s) { return [warmup(s, 10), sec('Lungo', [st('Z2', D - 25, 'Regolare')]), sec('Finale', [st('Z3', 10, 'Un filo più deciso')]), cooldown(s, 5)]; } },
 
@@ -216,7 +216,7 @@ const T = [
     } },
 
   /* ---------- 3 · medio ---------- */
-  { id: 'tempo_blocks', name: 'Tempo a blocchi', level: 3, sports: [...BIKE, 'run'], dur: [50, 120], runStage: 3,
+  { id: 'tempo_blocks', name: 'Tempo a blocchi', level: 3, sports: [...BIKE, 'run'], dur: [50, 120], runStage: 4,
     desc: 'Blocchi a ritmo "tempo": impegnativo ma sostenibile, respiro profondo. Allena la resistenza alla fatica.',
     build(D, s) {
       const L = D >= 90 ? 15 : 10; const R = s === 'run' ? 3 : 4;
@@ -235,7 +235,7 @@ const T = [
       const n = clamp(Math.floor((D - 25) / 14), 3, 7);
       return assemble(D, s, warmup(s, 15), [sec('Salite', [st('Z3', 8, 'Salita in tempo', [70, 85]), st('Z2', 6, 'Discesa e recupero')], n)], 8);
     } },
-  { id: 'fartlek', name: 'Fartlek collinare', level: 3, sports: ['mtb', 'road', 'run'], dur: [45, 110], runStage: 3,
+  { id: 'fartlek', name: 'Fartlek collinare', level: 3, sports: ['mtb', 'road', 'run'], dur: [45, 110], runStage: 4,
     desc: 'Gioco di ritmo sul terreno: acceleri su dossi e strappi, recuperi quando ti va. Divertente e sempre diverso.',
     build(D, s, r) {
       const parts = []; let t = 0; const budget = D - 22;
@@ -283,14 +283,14 @@ const T = [
       const L = clamp(Math.floor((D - 27) / 2 / 5) * 5, 15, 30);
       return assemble(D, s, warmup(s, 12, true), [sec('Sweet spot', [st('SS', L, 'Sweet spot costante', [85, 95]), st('Z1', 5, 'Recupero')], 2)], 8);
     } },
-  { id: 'progressive', name: 'Progressivo a terzi', level: 3, sports: [...BIKE, 'run'], dur: [45, 120], runStage: 3,
+  { id: 'progressive', name: 'Progressivo a terzi', level: 3, sports: [...BIKE, 'run'], dur: [45, 120], runStage: 4,
     desc: 'Un unico blocco che accelera: fondo, poi tempo, poi l\'ultimo terzo in sweet spot. Allena a spingere quando sei già stanco, come nel finale di un giro.',
     build(D, s) {
       const cd = s === 'run' ? 5 : 8, body = D - 10 - cd;
       let c = Math.min(20, Math.round(body * 0.25)); const b = Math.round(body * 0.35), a = body - b - c;
       return [warmup(s, 10), sec('Progressivo', [st('Z2', a, 'Fondo'), st('Z3', b, 'Tempo'), st('SS', c, 'Ultimo terzo deciso')]), cooldown(s, cd)];
     } },
-  { id: 'run_cruise', name: 'Ripetute lunghe in sweet spot', level: 3, sports: ['run'], dur: [40, 60], runStage: 3,
+  { id: 'run_cruise', name: 'Ripetute lunghe in sweet spot', level: 3, sports: ['run'], dur: [40, 60], runStage: 4,
     desc: 'Ripetute da 5 minuti a ritmo sostenuto con un minuto di recupero: tanto tempo vicino alla soglia senza arrivare a fondo. Il passo deve restare uguale dalla prima all\'ultima.',
     build(D, s) {
       const n = clamp(Math.floor((D - 18) / 6), 3, 6);
@@ -298,7 +298,7 @@ const T = [
     } },
 
   /* ---------- 4 · duro ---------- */
-  { id: 'threshold', name: 'Soglia classica', level: 4, sports: ['indoor', 'road', 'run'], dur: [60, 110], runStage: 3,
+  { id: 'threshold', name: 'Soglia classica', level: 4, sports: ['indoor', 'road', 'run'], dur: [60, 110], runStage: 4,
     desc: 'Ripetute alla soglia: il cuore dell\'allenamento per andare più forte a lungo. Ritmo costante dal primo all\'ultimo minuto.',
     build(D, s) {
       let L, R, n;
@@ -334,7 +334,7 @@ const T = [
       ];
       return assemble(D, s, warmup(s, 15, true), main, 8, 'Fondo');
     } },
-  { id: 'pyramid', name: 'Piramide', level: 4, sports: ['indoor', 'road', 'run'], dur: [55, 100], runStage: 3,
+  { id: 'pyramid', name: 'Piramide', level: 4, sports: ['indoor', 'road', 'run'], dur: [55, 100], runStage: 4,
     desc: 'Sali e scendi la scala: 1-2-3-4-3-2-1 minuti. La testa pensa solo al prossimo gradino.',
     build(D, s) {
       const steps = [];
@@ -362,7 +362,7 @@ const T = [
       const n = clamp(Math.floor((D - 28) / 9), 3, 6);
       return assemble(D, s, warmup(s, 15, true), [sec('Settori', [st('Z4', 5, 'Sterrato scorrevole a soglia'), st('Z2', 4, 'Recupera pedalando')], n)], 8);
     } },
-  { id: 'run_hills', name: 'Salite brevi', level: 4, sports: ['run'], dur: [40, 60], runStage: 3,
+  { id: 'run_hills', name: 'Salite brevi', level: 4, sports: ['run'], dur: [40, 60], runStage: 4,
     desc: 'Ripetute in salita da un minuto: spinta forte, busto alto, braccia attive; giù di corsa lenta. Forza e potenza di corsa con meno colpi della pianura. Solo quando il piede è a posto da settimane.',
     build(D, s) {
       const n = clamp(Math.floor((D - 20) / 3), 6, 10);
@@ -370,13 +370,13 @@ const T = [
     } },
 
   /* ---------- 5 · molto duro ---------- */
-  { id: 'vo2_3', name: 'VO2max 3 minuti', level: 5, sports: ['indoor', 'road', 'run'], dur: [50, 90], runStage: 3,
+  { id: 'vo2_3', name: 'VO2max 3 minuti', level: 5, sports: ['indoor', 'road', 'run'], dur: [50, 90], runStage: 4,
     desc: 'Ripetute da 3 minuti al massimo sostenibile: alzano il motore aerobico. Dure, ma finiscono presto.',
     build(D, s) {
       const R = s === 'run' ? 2.5 : 3; const n = clamp(Math.floor((D - 28) / (3 + R)), 4, 6);
       return assemble(D, s, warmup(s, 15, true), [sec('VO2max', [st('Z5', 3, 'Forte e costante', [95, 105]), st('Z1', R, 'Recupero')], n)], 8);
     } },
-  { id: 'v3030', name: '30/30', level: 5, sports: ['indoor', 'road', 'run'], dur: [45, 90], runStage: 3,
+  { id: 'v3030', name: '30/30', level: 5, sports: ['indoor', 'road', 'run'], dur: [45, 90], runStage: 4,
     desc: 'Trenta secondi forte, trenta facili, a raffica. Il cuore resta alto e il tempo vola.',
     build(D, s) {
       const sets = clamp(Math.floor((D - 23) / 13), 2, 3); const main = [];
@@ -396,14 +396,14 @@ const T = [
       }
       return assemble(D, s, warmup(s, 15, true), main, 8);
     } },
-  { id: 'hill_hunt', name: 'Caccia alle salite', level: 5, sports: ['mtb', 'road', 'run'], dur: [55, 120], runStage: 3,
+  { id: 'hill_hunt', name: 'Caccia alle salite', level: 5, sports: ['mtb', 'road', 'run'], dur: [55, 120], runStage: 4,
     desc: 'Ogni strappo breve (1-3 minuti) si fa a tutta, poi recuperi in pianura e in discesa finché il fiato torna normale. Usa il tasto Lap.',
     challengeKey: 'hunt',
     build(D, s) {
       const n = clamp(Math.floor((D - 25) / 8), 4, 8);
       return assemble(D, s, warmup(s, 12, true), [sec('Caccia', [st('Z5', 2, 'Strappo a tutta'), st('Z2', 6, 'Recupera')], n)], 8);
     } },
-  { id: 'vo2_long', name: 'VO2max lunghi', level: 5, sports: ['indoor', 'road', 'run'], dur: [45, 90], runStage: 3,
+  { id: 'vo2_long', name: 'VO2max lunghi', level: 5, sports: ['indoor', 'road', 'run'], dur: [45, 90], runStage: 4,
     desc: 'Ripetute da 4-5 minuti al massimo sostenibile: il passo successivo ai 3 minuti, più tempo col motore al massimo. La prima deve sembrarti controllata.',
     build(D, s) {
       const L = s === 'run' || D < 75 ? 4 : 5, R = L === 4 ? 3 : 4, n = clamp(Math.floor((D - 28) / (L + R)), 3, 5);
@@ -558,7 +558,7 @@ function defaultProfile(today) {
   return {
     ftp: 225, weight: 67, lthr: 164, thrPace: 248, age: 46,
     sports: { indoor: true, mtb: true, road: true, run: false, strength: true },
-    runStage: 1,                       // 1 cammino/corsa · 2 corsa facile · 3 completo
+    runStage: 1,                       // 1 cammino/corsa · 2 corsa facile · 3 facile con allunghi, una fino a 45-50′ · 4 completa
     days: { 1: { on: true, max: 75, at: '18:00' }, 2: { on: false, max: 60, at: '18:00' }, 3: { on: true, max: 75, at: '18:00' }, 4: { on: false, max: 60, at: '18:00' },
             5: { on: true, max: 150, long: true, at: '15:00' }, 6: { on: true, max: 150, long: true, at: '09:00' }, 0: { on: true, max: 150, long: true, at: '09:00' } },
     lastTest: today,                   // ultimo test FTP (prossimo dopo ~7 settimane)
@@ -705,10 +705,10 @@ function dayInfo(state, d, assume) {
     // nello scarico non contava come "la seduta media della settimana" e mercoledì veniva riproposta una chiave)
     if (pv && pv.status === 'done' && (pv.level || 0) >= 3 && (main.min || 0) >= 0.8 * (pv.dur || 0)) level = Math.max(level, pv.level);
     return { level, sport: sp, tid: pv && pv.status === 'done' ? pv.tid : null, done: true,
-             run: acts.some(a => a.sport === 'run'), rpeLvl: rated ? rated.level || 2 : null,
+             run: acts.some(a => a.sport === 'run'), runMin: acts.filter(a => a.sport === 'run').reduce((m, a) => Math.max(m, a.min || 0), 0), rpeLvl: rated ? rated.level || 2 : null,
              rpe: rated ? rated.rpe || null : null, feel: rated ? rated.feel || null : null };
   }
-  if (pv && (pv.status === 'done' || d === assume)) return { level: pv.level, sport: pv.sport, tid: pv.tid, done: true, run: pv.sport === 'run', rpe: pv.rpe || null, feel: null };
+  if (pv && (pv.status === 'done' || d === assume)) return { level: pv.level, sport: pv.sport, tid: pv.tid, done: true, run: pv.sport === 'run', runMin: pv.sport === 'run' ? pv.dur || 0 : 0, rpe: pv.rpe || null, feel: null };
   return null;
 }
 
@@ -746,11 +746,12 @@ function feedback(state, date, assume) {
 }
 
 function context(state, date, assume) {
-  const mon = monday(date); const ctx = { weekHard: 0, blockHard: 0, runsWeek: 0, recent: [], yesterday: null, lastUse: {} };
+  const mon = monday(date); const ctx = { weekHard: 0, blockHard: 0, runsWeek: 0, longRunWeek: 0, recent: [], yesterday: null, lastUse: {} };
   for (let d = mon; d < date; d = addDays(d, 1)) {
     const i = dayInfo(state, d, assume); if (!i) continue;
     if (i.level >= 4) ctx.weekHard++;
     if (i.run || i.sport === 'run') ctx.runsWeek++;   // ogni giorno con una corsa, anche se non è l'attività principale
+    if (i.runMin >= 44) ctx.longRunWeek++;
     if (dow(d) === 5 || dow(d) === 6) if (i.level >= 4) ctx.blockHard++;
   }
   for (let k = 1; k <= 21; k++) {
@@ -856,11 +857,13 @@ function templateOk(t, sport, profile, dayLong) {
   return true;
 }
 
-function durRange(t, sport, dayLong, dayMax, light, level, profile) {
+function durRange(t, sport, dayLong, dayMax, light, level, profile, ctx) {
   let lo, hi;
   if (sport === 'run') {
     const stg = profile.runStage || 1;
     if (stg === 1) { lo = 25; hi = 35; } else if (stg === 2) { lo = 30; hi = 40; }   // piano di ripresa: 30-40′ fino a metà dicembre (il gradino 45-50′ lo decide Fabrizio)
+    // fase 3 (dal 20/12): una corsa a settimana fino a 45-50′ nei giorni lunghi, le altre 30-40′
+    else if (stg === 3) { if (dayLong && level >= 2 && !(ctx && ctx.longRunWeek)) { lo = 45; hi = 50; } else { lo = 30; hi = 40; } }
     else if (dayLong && level <= 2) { lo = 55; hi = 80; } else { lo = 35; hi = 55; }
   } else if (!dayLong) {
     if (light === 'red') { lo = 30; hi = 40; } else if (light === 'yellow') { lo = 40; hi = dayMax - 15; } else { lo = Math.max(45, dayMax - 20); hi = dayMax; }
@@ -1049,14 +1052,14 @@ function propose(state, date, opts) {
     if (s === 'run') {
       const stg = P.runStage || 1;
       if (ctx.yesterday && (ctx.yesterday.run || ctx.yesterday.sport === 'run')) x = 0;
-      const target = stg < 3 ? 2 : 3;
+      const target = stg < 3 ? 2 : 3, need2 = stg === 3 ? 2 : target;   // fase 3: 2-3 corse, spinta solo fino alla seconda
       if (ctx.runsWeek >= target) x = 0;
       else {
         // corse che mancano all'obiettivo della settimana: più si avvicina la domenica, più la corsa diventa probabile
         // (vale solo nei giorni di fondo: in fase 1-2 la corsa ha solo sedute facili)
         let rem = 0; for (let d = date; ; d = addDays(d, 1)) { if (dayCfg(state, d).on) rem++; if (dow(d) === 0) break; }
-        const need = target - ctx.runsWeek;
-        x *= rem <= need + 1 ? 10 : rem <= need + 2 ? 3 : 1;
+        const need = Math.max(0, need2 - ctx.runsWeek);
+        x *= need === 0 ? 0.6 : rem <= need + 1 ? 10 : rem <= need + 2 ? 3 : 1;   // la terza corsa della fase 3 è possibile, non spinta
       }
       if (stg < 3) x *= 0.8;
     }
@@ -1095,7 +1098,7 @@ function propose(state, date, opts) {
     : { date, rest: true, reasons: ['Nessuna seduta adatta con gli sport attivi'] };
 
   /* --- durata --- */
-  let [lo, hi] = tpl.test ? [tpl.dur[0], Math.min(tpl.dur[1], dayMax)] : durRange(tpl, sport, dayLong, dayMax, light, level, P);
+  let [lo, hi] = tpl.test ? [tpl.dur[0], Math.min(tpl.dur[1], dayMax)] : durRange(tpl, sport, dayLong, dayMax, light, level, P, ctx);
   // progressione: nelle 3 settimane di costruzione la durata (e quindi il numero di ripetute) sale di un gradino
   const bw = blockWeek(P, date);
   let step = deload ? 0 : bw + (fb.easy ? 1 : 0) - (fb.tired ? 1 : 0);
