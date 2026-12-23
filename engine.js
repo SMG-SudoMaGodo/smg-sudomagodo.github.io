@@ -708,7 +708,8 @@ function dayInfo(state, d, assume) {
              run: acts.some(a => a.sport === 'run'), runMin: acts.filter(a => a.sport === 'run').reduce((m, a) => Math.max(m, a.min || 0), 0), rpeLvl: rated ? rated.level || 2 : null,
              rpe: rated ? rated.rpe || null : null, feel: rated ? rated.feel || null : null };
   }
-  if (pv && (pv.status === 'done' || d === assume)) return { level: pv.level, sport: pv.sport, tid: pv.tid, done: true, run: pv.sport === 'run', runMin: pv.sport === 'run' ? pv.dur || 0 : 0, rpe: pv.rpe || null, feel: null };
+  // "come se oggi facessi la seduta prevista", ma non se l'hai già saltata (23/12: soglia saltata, il Domani mostrava una corsetta "perché ieri seduta dura")
+  if (pv && (pv.status === 'done' || (d === assume && pv.status !== 'skipped'))) return { level: pv.level, sport: pv.sport, tid: pv.tid, done: true, run: pv.sport === 'run', runMin: pv.sport === 'run' ? pv.dur || 0 : 0, rpe: pv.rpe || null, feel: null };
   return null;
 }
 
