@@ -703,7 +703,9 @@ function dayInfo(state, d, assume) {
     // seduta media o dura prevista (livello ≥3; fino al 14/12 solo ≥4) fatta davvero (almeno l'80% della durata): conta come dura anche se riscaldamento,
     // recuperi e defaticamento abbassano l'intensità media (es. soglia 2×15′ in 63′ letta come livello 3 l'8/12; SFR del 14/12 letta come fondo:
     // nello scarico non contava come "la seduta media della settimana" e mercoledì veniva riproposta una chiave)
-    if (pv && pv.status === 'done' && (pv.level || 0) >= 3 && (main.min || 0) >= 0.8 * (pv.dur || 0)) level = Math.max(level, pv.level);
+    // non per le uscite "Decido io": lì il livello è solo la sensazione scelta prima di partire, contano i dati veri
+    // (25/12: corsa "mista" 56′ con RPE 2 contata come media, sabato il 40/20 spariva per "due giorni impegnativi di fila")
+    if (pv && !pv.free && pv.status === 'done' && (pv.level || 0) >= 3 && (main.min || 0) >= 0.8 * (pv.dur || 0)) level = Math.max(level, pv.level);
     return { level, sport: sp, tid: pv && pv.status === 'done' ? pv.tid : null, done: true,
              run: acts.some(a => a.sport === 'run'), runMin: acts.filter(a => a.sport === 'run').reduce((m, a) => Math.max(m, a.min || 0), 0), rpeLvl: rated ? rated.level || 2 : null,
              rpe: rated ? rated.rpe || null : null, feel: rated ? rated.feel || null : null };
@@ -966,7 +968,7 @@ function propose(state, date, opts) {
     reasons.push(med ? 'Settimana di scarico: la seduta media l\'hai già fatta, oggi si va facile' : 'Settimana di scarico: si recupera per crescere');
   }
   if (ctx.yesterday && ctx.yesterday.level >= 4) { maxL = Math.min(maxL, 2); reasons.push('Ieri seduta dura: oggi si scarica'); }
-  else if (ctx.yesterday && ctx.yesterday.level === 3 && ctx.twoAgo && ctx.twoAgo.level >= 3) maxL = Math.min(maxL, 2);
+  else if (ctx.yesterday && ctx.yesterday.level === 3 && ctx.twoAgo && ctx.twoAgo.level >= 3) { maxL = Math.min(maxL, 2); reasons.push('Ieri e l\'altro ieri due sedute impegnative: oggi solo fondo'); }
   if (ctx.weekHard >= 2) { maxL = Math.min(maxL, 3); if (maxL === 3) reasons.push('Già due sedute dure questa settimana'); }
   if ((w === 6 || w === 0) && ctx.blockHard >= 1) maxL = Math.min(maxL, 3);
   // malanno: oggi o nei giorni scorsi
