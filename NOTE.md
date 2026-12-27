@@ -262,6 +262,8 @@ App online: https://smg-sudomagodo.github.io/ (GitHub Pages, org `SMG-SudoMaGodo
 
 ## 3. Prossimi passi
 
+**Da fare l'8/1/2027 (rimandato apposta da Fabrizio il 27/12, per non cambiare i dati del coach durante la prova):** aggiungere ai fatti verificati della corsa (`coachFacts`) il minuto in cui arriva la FC massima. Il 27/12 il coach ha scritto che non si capiva dove fosse il picco di 155; dalla traccia era verso il 31'20", alla fine del quinto allungo. Alzare `COACH_V`. Solo se il coach resta dopo il punto dell'8/1.
+
 1. **Esito del blocco forza e sweet spot (26/10–15/11), analisi del 16/11**:
    - CTL da 36,6 a **43,0** (massimo da quando usa SMG); carico settimanale 380 · 341 · 397; tutte le sedute previste fatte, nessuna saltata;
    - semaforo 18 verdi, 3 gialli, 0 rossi (nelle 3 settimane prima: 6, 13, 3). I gialli arrivano nei giorni giusti: **non toccarlo**;
