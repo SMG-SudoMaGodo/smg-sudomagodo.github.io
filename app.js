@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.88';
+const APP_V = '1.89';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -350,6 +350,7 @@ async function icuSync(quiet) {
     S.icu.last = Date.now(); save();
     refreshToday(false);
     setTimeout(stagesBatteryCheck, 1500);
+    setTimeout(traceCheck, 3000);
     if (!quiet) toast(changedMsg || 'Dati aggiornati da Intervals.icu');
   } catch (e) {
     S.icu.diag = Object.assign({}, S.icu.diag, { err: e.status ? 'errore ' + e.status : 'rete non raggiungibile' }); save();
@@ -885,6 +886,57 @@ async function stagesBatteryCheck() {
   } catch (e) { save(); /* file non disponibile: si riprova con l'attività successiva */ }
   // se ci sono altre attività non lette (es. la corsa di ieri con la sola fascia), una alla volta con calma
   if (cand.length > 1) setTimeout(stagesBatteryCheck, 4000);
+}
+/* ---------- Tracce ridotte e fatti verificati delle ultime attività (v1.89): solo per il backup, per ricontrollare i commenti del coach ---------- */
+const TRACE_N = 14, TRACE_STEP = 10, TRACE_V = 1;
+let trBusy = false;
+// media ogni 10 s (indice = secondo della registrazione, come in coachFacts); vuoto = nessun dato. In stringa per non gonfiare il file
+function traceBins(arr, dec) {
+  if (!Array.isArray(arr) || !arr.some(v => v != null)) return null;
+  const k = Math.pow(10, dec || 0), out = [];
+  for (let i = 0; i < arr.length; i += TRACE_STEP) {
+    let s = 0, n = 0; for (let j = i; j < Math.min(arr.length, i + TRACE_STEP); j++) if (arr[j] != null && isFinite(arr[j])) { s += +arr[j]; n++; }
+    out.push(n ? Math.round(s / n * k) / k : '');
+  }
+  return out.join(',');
+}
+// secondi passati a ogni battito, dal minimo in su: permette conti esatti (es. secondi sopra il tetto), che la media ogni 10 s non dà
+function traceHrHist(H) {
+  const v = (H || []).filter(x => x > 0).map(Math.round); if (!v.length) return null;
+  const a = v.reduce((q, x) => Math.min(q, x), 999), b = v.reduce((q, x) => Math.max(q, x), 0), c = new Array(b - a + 1).fill(0);
+  v.forEach(x => c[x - a]++); return { da: a, s: c.join(',') };
+}
+function traceMake(d, a, st) {
+  const get = t => ((st || []).find(y => y.type === t) || {}).data;
+  const H = get('heartrate'), W = get('watts'), T = get('time'), n = Math.max(0, ...[H, W, T].map(x => Array.isArray(x) ? x.length : 0));
+  if (!n) return null;
+  const g = powerGaps(W), pause = [];
+  // salti del tempo tra due campioni: soste con registrazione ferma (indice del campione, secondi saltati)
+  if (Array.isArray(T)) for (let i = 1; i < T.length; i++) if (T[i] - T[i - 1] > 2) pause.push([i, T[i] - T[i - 1]]);
+  let facts = ''; try { facts = coachFacts(a, S.plans[d], st, g, { moving_time: (a.min || 0) * 60 }); } catch (e) { facts = 'errore: ' + e.message; }
+  const o = { v: TRACE_V, d, sport: a.sport, n, step: TRACE_STEP, hr: traceBins(H), w: traceBins(W), cad: traceBins(get('cadence')), spd: traceBins(get('velocity_smooth'), 2), alt: traceBins(get('altitude')), hrH: traceHrHist(H),
+    gaps: g.length ? g.map(x => x.join('+')).join(',') : null, pause: pause.length ? pause.slice(0, 60).map(x => x.join('+')).join(',') : null, facts };
+  Object.keys(o).forEach(k => { if (o[k] == null || o[k] === '') delete o[k]; });
+  return o;
+}
+// dopo la sincronizzazione, una attività alla volta: restano solo le ultime 14
+async function traceCheck() {
+  if (!icuOn() || trBusy) return;
+  const cand = Object.keys(S.activities || {}).sort().reverse().slice(0, 42).flatMap(d => (S.activities[d] || []).map(a => ({ d, a })))
+    .filter(x => (x.a.watts || x.a.hr) && x.a.sport !== 'strength' && x.a.id).slice(0, TRACE_N);
+  if (!cand.length) return;
+  const tr = S.traces = S.traces || {}, keep = cand.map(x => x.a.id);
+  Object.keys(tr).forEach(id => { if (!keep.includes(id)) delete tr[id]; });
+  const todo = cand.filter(x => { const t = tr[x.a.id]; return !t || (t.err ? t.tries < 3 : t.v !== TRACE_V); });
+  if (!todo.length) return;
+  const { d, a } = todo[0]; trBusy = true; let go = true;
+  const bad = m => { tr[a.id] = { d, err: m, tries: ((tr[a.id] || {}).tries || 0) + 1 }; };
+  try {
+    const o = traceMake(d, a, await icuAct(encodeURIComponent(a.id) + '/streams.json?types=time,heartrate,watts,cadence,velocity_smooth,altitude'));
+    if (o) tr[a.id] = o; else bad('vuota');
+  } catch (e) { if (e.status && e.status < 500 && e.status !== 429) bad('errore ' + e.status); else go = false; /* rete o servizio: si riprova alla prossima sincronizzazione */ }
+  save(); trBusy = false;
+  if (go && todo.length > 1) setTimeout(traceCheck, 4000);
 }
 function hrmBatHTML(compact) {
   const x = S.hrmBat && S.hrmBat.last, lv = hrmLevel(x);
@@ -1460,10 +1512,16 @@ function recapHTML() {
     '<div class="tile"><b class="num">' + a.hard + '</b><small>Dure</small></div><div class="tile"><b class="num">' + (dFit == null ? '–' : (dFit > 0 ? '+' : '') + dFit) + '</b><small>Fitness</small></div></div>' +
     '<div class="t2" style="font-size:14px">' + notes.join(' ') + '</div><div class="t2" style="font-size:14px;margin-top:8px">' + next + '</div></div>';
 }
+// backup compatto: una riga per ogni voce (giorno o attività) invece di una riga per ogni numero; resta un JSON normale
+function bkText(data) {
+  return '{\n' + Object.keys(data).filter(k => data[k] !== undefined).map(k => { const v = data[k];
+    const big = v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length && ['checkins', 'plans', 'activities', 'fit', 'traces', 'coach'].includes(k);
+    return JSON.stringify(k) + ':' + (big ? '{\n' + Object.keys(v).filter(x => v[x] !== undefined).map(x => JSON.stringify(x) + ':' + JSON.stringify(v[x])).join(',\n') + '\n}' : JSON.stringify(v)); }).join(',\n') + '\n}\n';
+}
 function exportBackup() {
   S.lastBackup = Date.now(); save();
   const data = JSON.parse(JSON.stringify(S)); data.icu.key = ''; data.icu.ok = false;
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([bkText(data)], { type: 'application/json' }));
   a.download = 'smg-backup-' + today() + '.json'; document.body.appendChild(a); a.click(); a.remove();
   toast('Backup salvato nei Download');
 }
@@ -2461,7 +2519,7 @@ const GUIDE = [
     <li><b>La tua settimana</b>: giorni attivi, giorni lunghi, durata massima e ora in cui esci di solito (serve per buio e meteo).</li>
     <li><b>Forza e mobilità</b>: extra facoltativi nei giorni leggeri. Apri <b>Esercizi</b>: sotto ogni esercizio c'è una riga su come si fa. Nel riepilogo del lunedì vedi quante ne hai fatte (obiettivo: 2 a settimana).</li>
     <li><b>Giorni speciali</b>: per una data precisa segni un impegno (niente allenamento) o un tempo diverso dal solito, anche in un giorno di solito libero. Si aggiungono qui o toccando un giorno futuro nel Diario; l'app ne tiene conto anche nell'anteprima e nella distribuzione delle sedute dure.</li></ul>`],
-  ['save', 'Backup e cambio telefono', `<p>Le sedute inviate e i dati di salute si recuperano da Intervals (ultimi 60 giorni). Giorni, sport, località e check-in a mano vivono solo sul telefono: <b>Esporta backup</b> una volta al mese (te lo ricorda l'app). Su un telefono nuovo: installa SMG, <b>Importa</b> il backup e reincolla la chiave di Intervals.</p>`],
+  ['save', 'Backup e cambio telefono', `<p>Le sedute inviate e i dati di salute si recuperano da Intervals (ultimi 60 giorni). Giorni, sport, località e check-in a mano vivono solo sul telefono: <b>Esporta backup</b> una volta al mese (te lo ricorda l'app). Su un telefono nuovo: installa SMG, <b>Importa</b> il backup e reincolla la chiave di Intervals.</p><p>Dalla v1.89 il backup contiene anche, per le <b>ultime 14 attività</b>, i <b>fatti verificati</b> (gli stessi calcoli che riceve il coach) e la <b>traccia ridotta</b>: FC, potenza, cadenza, velocità e quota, una media ogni 10 secondi. Servono a ricontrollare i commenti del coach. Il percorso GPS non c'è. Dopo una seduta aspetta circa un minuto con l'app aperta prima di esportare, così la traccia fa in tempo ad arrivare.</p>`],
   ['wrench', 'Se qualcosa non va', `<ul><li><b>Nuova versione</b>: quando è pronta compare in basso la barra <b>Aggiorna</b>: toccala e l'app si ricarica. Se non compare e il numero di versione in fondo al Profilo è vecchio, chiudi del tutto l'app e riaprila.</li>
     <li><b>Seduta non arriva sull'orologio</b>: controlla nel Profilo che Intervals sia collegato (pallino verde) e sincronizza Garmin Connect.</li>
     <li><b>Dati della notte mancanti</b>: guarda il riquadro sotto "Ultima sincronizzazione" nel Profilo, dice dove si ferma il dato.</li>
