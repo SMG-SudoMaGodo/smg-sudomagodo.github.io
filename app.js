@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.89';
+const APP_V = '1.90';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -350,7 +350,7 @@ async function icuSync(quiet) {
     S.icu.last = Date.now(); save();
     refreshToday(false);
     setTimeout(stagesBatteryCheck, 1500);
-    setTimeout(traceCheck, 3000);
+    traceSoon(3000);
     if (!quiet) toast(changedMsg || 'Dati aggiornati da Intervals.icu');
   } catch (e) {
     S.icu.diag = Object.assign({}, S.icu.diag, { err: e.status ? 'errore ' + e.status : 'rete non raggiungibile' }); save();
@@ -889,7 +889,9 @@ async function stagesBatteryCheck() {
 }
 /* ---------- Tracce ridotte e fatti verificati delle ultime attività (v1.89): solo per il backup, per ricontrollare i commenti del coach ---------- */
 const TRACE_N = 14, TRACE_STEP = 10, TRACE_V = 1;
-let trBusy = false;
+let trBusy = false, trTimer = 0;
+// un solo appuntamento alla volta: si può chiamare da più punti (avvio, ritorno in primo piano, sincronizzazione) senza doppioni
+const traceSoon = ms => { clearTimeout(trTimer); trTimer = setTimeout(traceCheck, ms); };
 // media ogni 10 s (indice = secondo della registrazione, come in coachFacts); vuoto = nessun dato. In stringa per non gonfiare il file
 function traceBins(arr, dec) {
   if (!Array.isArray(arr) || !arr.some(v => v != null)) return null;
@@ -919,24 +921,35 @@ function traceMake(d, a, st) {
   Object.keys(o).forEach(k => { if (o[k] == null || o[k] === '') delete o[k]; });
   return o;
 }
-// dopo la sincronizzazione, una attività alla volta: restano solo le ultime 14
+// attività di cui il backup deve avere la traccia (le ultime 14), e quelle che mancano ancora
+const traceCand = () => Object.keys(S.activities || {}).sort().reverse().slice(0, 42).flatMap(d => (S.activities[d] || []).map(a => ({ d, a })))
+    .filter(x => (x.a.watts || x.a.hr) && x.a.sport !== 'strength' && x.a.id).slice(0, TRACE_N);
+const traceTodo = c => c.filter(x => { const t = (S.traces || {})[x.a.id]; return !t || (t.err ? t.tries < 3 : t.v !== TRACE_V); });
+function traceStatus() {
+  const c = traceCand(), miss = traceTodo(c).length; if (!icuOn() || !c.length) return '';
+  const bad = c.filter(x => ((S.traces || {})[x.a.id] || {}).err).length - traceTodo(c).filter(x => ((S.traces || {})[x.a.id] || {}).err).length;
+  return 'Tracce per il backup: ' + (c.length - miss - bad) + ' di ' + c.length + (miss ? ' (le altre arrivano da sole, tieni aperta l\'app)' : bad ? ' (' + bad + ' non leggibili da Intervals)' : ', complete');
+}
+const traceShow = () => { const el = document.getElementById('trSt'); if (el) el.textContent = traceStatus(); };
+// una attività alla volta, all'avvio, al ritorno in primo piano e dopo la sincronizzazione.
+// 27/12: nella v1.89 partiva solo dopo una sincronizzazione; ricaricando l'app a metà restava fermo (1 traccia su 14)
 async function traceCheck() {
   if (!icuOn() || trBusy) return;
-  const cand = Object.keys(S.activities || {}).sort().reverse().slice(0, 42).flatMap(d => (S.activities[d] || []).map(a => ({ d, a })))
-    .filter(x => (x.a.watts || x.a.hr) && x.a.sport !== 'strength' && x.a.id).slice(0, TRACE_N);
+  const cand = traceCand();
   if (!cand.length) return;
   const tr = S.traces = S.traces || {}, keep = cand.map(x => x.a.id);
   Object.keys(tr).forEach(id => { if (!keep.includes(id)) delete tr[id]; });
-  const todo = cand.filter(x => { const t = tr[x.a.id]; return !t || (t.err ? t.tries < 3 : t.v !== TRACE_V); });
+  const todo = traceTodo(cand);
   if (!todo.length) return;
   const { d, a } = todo[0]; trBusy = true; let go = true;
   const bad = m => { tr[a.id] = { d, err: m, tries: ((tr[a.id] || {}).tries || 0) + 1 }; };
   try {
-    const o = traceMake(d, a, await icuAct(encodeURIComponent(a.id) + '/streams.json?types=time,heartrate,watts,cadence,velocity_smooth,altitude'));
+    const o = traceMake(d, a, await Promise.race([icuAct(encodeURIComponent(a.id) + '/streams.json?types=time,heartrate,watts,cadence,velocity_smooth,altitude'),
+      new Promise((ok, no) => setTimeout(() => no(new Error('tempo scaduto')), 30e3))]));
     if (o) tr[a.id] = o; else bad('vuota');
-  } catch (e) { if (e.status && e.status < 500 && e.status !== 429) bad('errore ' + e.status); else go = false; /* rete o servizio: si riprova alla prossima sincronizzazione */ }
-  save(); trBusy = false;
-  if (go && todo.length > 1) setTimeout(traceCheck, 4000);
+  } catch (e) { if (e.status && e.status < 500 && e.status !== 429) bad('errore ' + e.status); else go = false; /* rete o servizio: si riprova tra un minuto */ }
+  save(); trBusy = false; traceShow();
+  if (traceTodo(cand).length) traceSoon(go ? 2000 : 60e3);
 }
 function hrmBatHTML(compact) {
   const x = S.hrmBat && S.hrmBat.last, lv = hrmLevel(x);
@@ -2355,7 +2368,7 @@ function renderProfilo() {
 
   h += '<div class="card"><h3>Dati</h3><div class="mut" style="font-size:13px;margin-bottom:10px">Tutto resta nel telefono. Fai un backup una volta al mese (la chiave API non viene esportata).' +
     (icuOn() ? ' Le sedute inviate e i dati di salute si recuperano comunque da Intervals.icu.' : '') +
-    '<br><span style="color:var(--t2)">Ultimo backup: ' + (S.lastBackup ? new Date(S.lastBackup).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' }) : 'mai') + '</span></div>' +
+    '<br><span style="color:var(--t2)">Ultimo backup: ' + (S.lastBackup ? new Date(S.lastBackup).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' }) : 'mai') + '</span><br><span id="trSt">' + traceStatus() + '</span></div>' +
     '<div class="row"><button class="btn" id="bExp">Esporta backup</button><button class="btn" id="bImp">Importa</button></div><input type="file" id="bFile" accept="application/json" hidden>' +
     '<button class="btn ghost sm full" id="bReset" style="margin-top:8px;color:var(--red)">Azzera tutto</button></div>' +
     specialCardHTML() + blockCardHTML() +
@@ -2519,7 +2532,7 @@ const GUIDE = [
     <li><b>La tua settimana</b>: giorni attivi, giorni lunghi, durata massima e ora in cui esci di solito (serve per buio e meteo).</li>
     <li><b>Forza e mobilità</b>: extra facoltativi nei giorni leggeri. Apri <b>Esercizi</b>: sotto ogni esercizio c'è una riga su come si fa. Nel riepilogo del lunedì vedi quante ne hai fatte (obiettivo: 2 a settimana).</li>
     <li><b>Giorni speciali</b>: per una data precisa segni un impegno (niente allenamento) o un tempo diverso dal solito, anche in un giorno di solito libero. Si aggiungono qui o toccando un giorno futuro nel Diario; l'app ne tiene conto anche nell'anteprima e nella distribuzione delle sedute dure.</li></ul>`],
-  ['save', 'Backup e cambio telefono', `<p>Le sedute inviate e i dati di salute si recuperano da Intervals (ultimi 60 giorni). Giorni, sport, località e check-in a mano vivono solo sul telefono: <b>Esporta backup</b> una volta al mese (te lo ricorda l'app). Su un telefono nuovo: installa SMG, <b>Importa</b> il backup e reincolla la chiave di Intervals.</p><p>Dalla v1.89 il backup contiene anche, per le <b>ultime 14 attività</b>, i <b>fatti verificati</b> (gli stessi calcoli che riceve il coach) e la <b>traccia ridotta</b>: FC, potenza, cadenza, velocità e quota, una media ogni 10 secondi. Servono a ricontrollare i commenti del coach. Il percorso GPS non c'è. Dopo una seduta aspetta circa un minuto con l'app aperta prima di esportare, così la traccia fa in tempo ad arrivare.</p>`],
+  ['save', 'Backup e cambio telefono', `<p>Le sedute inviate e i dati di salute si recuperano da Intervals (ultimi 60 giorni). Giorni, sport, località e check-in a mano vivono solo sul telefono: <b>Esporta backup</b> una volta al mese (te lo ricorda l'app). Su un telefono nuovo: installa SMG, <b>Importa</b> il backup e reincolla la chiave di Intervals.</p><p>Dalla v1.89 il backup contiene anche, per le <b>ultime 14 attività</b>, i <b>fatti verificati</b> (gli stessi calcoli che riceve il coach) e la <b>traccia ridotta</b>: FC, potenza, cadenza, velocità e quota, una media ogni 10 secondi. Servono a ricontrollare i commenti del coach. Il percorso GPS non c'è. Prima di esportare controlla in Profilo → Dati la riga <b>Tracce per il backup</b>: deve dire "complete".</p>`],
   ['wrench', 'Se qualcosa non va', `<ul><li><b>Nuova versione</b>: quando è pronta compare in basso la barra <b>Aggiorna</b>: toccala e l'app si ricarica. Se non compare e il numero di versione in fondo al Profilo è vecchio, chiudi del tutto l'app e riaprila.</li>
     <li><b>Seduta non arriva sull'orologio</b>: controlla nel Profilo che Intervals sia collegato (pallino verde) e sincronizza Garmin Connect.</li>
     <li><b>Dati della notte mancanti</b>: guarda il riquadro sotto "Ultima sincronizzazione" nel Profilo, dice dove si ferma il dato.</li>
@@ -2944,6 +2957,7 @@ async function boot() {
   // finché la seduta di oggi non risulta fatta si ricontrolla più spesso (l'attività arriva da Garmin dopo qualche minuto)
   const waiting = p && p.status === 'planned' && !p.rest;
   if (icuOn() && Date.now() - (S.icu.last || 0) > (nightWaiting() ? 1 : waiting ? 2 : 10) * 60e3) icuSync(true);
+  traceSoon(5000);
   void p;
 }
 // la mattina, prima del check-in, i dati della notte arrivano su Intervals qualche minuto dopo che il Fenix ha sincronizzato
