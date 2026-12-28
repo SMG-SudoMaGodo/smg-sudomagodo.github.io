@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.91';
+const APP_V = '1.92';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -962,8 +962,60 @@ async function traceCheck() {
       new Promise((ok, no) => setTimeout(() => no(new Error('tempo scaduto')), 30e3))]));
     if (o) tr[a.id] = o; else bad('vuota');
   } catch (e) { if (e.status && e.status < 500 && e.status !== 429) bad('errore ' + e.status); else go = false; /* rete o servizio: si riprova tra un minuto */ }
-  save(); trBusy = false; traceShow();
+  calibUpdate(); save(); trBusy = false; traceShow(); if (calibHTML() && view === 'oggi') render();
   if (traceTodo(cand).length) traceSoon(go ? 2000 : 60e3);
+}
+/* ---------- Taratura Tacx/Stages controllata da sola (v1.92) ---------- */
+// Riferimento unico: gli Stages (con loro si fa il test, quindi FTP e zone). MyWhoosh comanda il Tacx con FTP × rapporto (P.tacx).
+// Da ogni seduta sui rulli fatta come da programma: watt Stages contro l'obiettivo di zona, blocco per blocco (passi di almeno 2′,
+// senza i primi 30 s, gli ultimi 15 s e i tratti con segnale perso). In soglia lo scarto deve stare vicino a zero.
+const CAL_TOL = 0.03, CAL_DAYS = 42;
+function calibRow(id) {
+  const t = (S.traces || {})[id], pl = t && S.plans[t.d], P = S.profile;
+  if (!t || t.err || t.sport !== 'indoor' || !t.w || !pl || pl.rest || pl.free || pl.status !== 'done' || pl.sport !== 'indoor' || !E.TEMPLATES[pl.tid] || E.TEMPLATES[pl.tid].focus === 'test' || !P.ftp) return null;
+  if (Math.abs(t.n - pl.dur * 60) > 300 || (P.lastTest && t.d <= P.lastTest) || (P.tacx && P.tacx.date && t.d < P.tacx.date)) return null;   // accorciata o allungata: i blocchi non si abbinano
+  const w = t.w.split(',').map(v => v === '' ? null : +v), gp = (t.gaps || '').split(',').filter(Boolean).map(x => x.split('+').map(Number));
+  let T = 0, n = 0, inZ = 0, ds = 0, de = 0, dt = 0;
+  E.build(pl, P).forEach(sc => { for (let k = 0; k < (sc.rep || 1); k++) sc.steps.forEach(st => {
+    const z = E.ZONES[st.z], a = T, b = T + st.d; T = b;
+    if (st.d < 120 || st.free || !z || !z.p || gp.some(g => g[0] < b && g[0] + g[1] > a)) return;
+    let q = 0, m = 0; for (let i = Math.ceil((a + 30) / 10); (i + 1) * 10 <= b - 15 && i < w.length; i++) if (w[i] > 30) { q += w[i]; m++; }
+    if (m < 5) return;
+    const pc = q / m / P.ftp * 100, mid = (z.p[0] + z.p[1]) / 2; n++; if (pc >= z.p[0] - 1 && pc <= z.p[1] + 1) inZ++;
+    if (/^(SS|Z4|O4)$/.test(st.z)) { ds += q; de += mid / 100 * P.ftp * m; dt += m; }
+  }); });
+  return n ? { d: t.d, ftp: P.ftp, mw: mwFtp(P.ftp), n, inZ, thr: dt >= 20 ? Math.round((ds / de - 1) * 1000) / 1000 : null, w: dt >= 20 ? Math.round(ds / dt) : null, e: dt >= 20 ? Math.round(de / dt) : null } : null;
+}
+function calibUpdate() {
+  if (!tacxRatio()) return;
+  const C = S.calib = S.calib || {}; let ch = false;
+  Object.keys(S.traces || {}).forEach(id => { if (C[id]) return; const x = calibRow(id); if (x) { C[id] = x; ch = true; } });
+  const ids = Object.keys(C).sort((a, b) => C[b].d.localeCompare(C[a].d)); ids.slice(60).forEach(id => delete C[id]);
+  if (ch) save();
+}
+// giudizio sulle ultime 3 sedute con blocchi in soglia, fatte con la FTP e il valore MyWhoosh di adesso
+function calibState() {
+  const P = S.profile; if (!tacxRatio() || !P.ftp) return null;
+  const mw = mwFtp(P.ftp), all = Object.values(S.calib || {}).filter(x => x.ftp === P.ftp && x.mw === mw).sort((a, b) => b.d.localeCompare(a.d)), th = all.filter(x => x.thr != null);
+  const zone = all.slice(0, 8).reduce((q, x) => [q[0] + x.inZ, q[1] + x.n], [0, 0]);
+  if (!th.length) return { st: 'attesa', zone, mw };
+  const l = th.slice(0, 3).map(x => x.thr).sort((a, b) => a - b), med = l.length === 3 ? l[1] : l.reduce((a, b) => a + b, 0) / l.length, same = l.every(v => v > CAL_TOL) || l.every(v => v < -CAL_TOL);
+  const old = E.diffDays ? Math.abs(E.diffDays(th[0].d, today())) : 0;
+  const st = l.length >= 2 && Math.abs(med) > CAL_TOL && (l.length === 3 || same) ? 'rivedi' : Math.abs(th[0].thr) > CAL_TOL ? 'occhio' : old > CAL_DAYS ? 'vecchia' : 'ok';
+  return { st, last: th[0], med, k: l.length, zone, mw, neu: Math.abs(mw / (1 + med) / P.ftp - 1) > 0.03 ? Math.round(mw / (1 + med)) : P.ftp };
+}
+const pcTxt = v => (v > 0 ? '+' : v < 0 ? '−' : '') + String(Math.abs(Math.round(v * 1000) / 10)).replace('.', ',') + '%';
+function calibTxt() {
+  const c = calibState(); if (!c) return '';
+  const z = c.zone[1] ? ' Blocchi in zona: ' + c.zone[0] + ' su ' + c.zone[1] + '.' : '';
+  if (c.st === 'attesa') return 'Controllo automatico: aspetto la prossima seduta in soglia o sweet spot.' + z;
+  return 'Controllo automatico: ' + ({ ok: 'a posto', occhio: 'ultima seduta fuori, aspetto conferma', vecchia: 'ultima misura vecchia, si aggiorna con la prossima soglia', rivedi: 'da rivedere, FTP su MyWhoosh ' + c.neu + ' W' })[c.st] +
+    '. In soglia ' + shortDate(c.last.d) + ': ' + c.last.w + ' W contro ' + c.last.e + ' (' + pcTxt(c.last.thr) + ').' + z;
+}
+function calibHTML() {
+  const c = calibState(); if (!c || c.st !== 'rivedi') return '';
+  return '<div class="keynote">' + ico('batt') + '<div><b>Taratura Tacx/Stages da rivedere</b><br>Nelle ultime ' + c.k + ' sedute in soglia gli Stages segnano ' + pcTxt(c.med) + ' rispetto all\'obiettivo. Prima azzera gli Stages e calibra il Tacx a caldo. Se resta così, imposta FTP <b>' + c.neu + ' W</b> su MyWhoosh (ora ' + c.mw + ') e tocca il pulsante.' +
+    '<div class="row" style="margin-top:8px"><button class="btn sm" id="calOk">Ho impostato ' + c.neu + ' W</button></div></div></div>';
 }
 function hrmBatHTML(compact) {
   const x = S.hrmBat && S.hrmBat.last, lv = hrmLevel(x);
@@ -2029,7 +2081,7 @@ function renderOggi() {
   else if (recapDue()) h += recapHTML();
   else if (backupDue()) h += backupHTML();
   h += weatherHTML(d);
-  h += stagesBatHTML(true) + hrmBatHTML(true);
+  h += stagesBatHTML(true) + hrmBatHTML(true) + calibHTML();
   if (!p.rest || !p.redRest) h += (rd && !editCI) ? lightHTML(rd) : checkinHTML(d);
   else h += lightHTML(rd);
   if (!p.free && (!p.rest || p.redRest) && p.status === 'planned' && p.newLight && p.newLight !== p.keptLight) h += staleHTML(p);
@@ -2053,6 +2105,7 @@ function bindOggi(p) {
   on('stUpd', () => { const np = planFor(d, true); syncPushState(np); toast('Seduta adeguata al nuovo semaforo'); render(); });
   on('stKeep', () => { const x = S.plans[d]; x.keptLight = x.newLight; save(); render(); });
   on('bkNow', () => { exportBackup(); render(); });
+  on('calOk', () => { const c = calibState(); if (c && c.neu) { S.profile.tacx = { t: c.neu, s: S.profile.ftp, date: today() }; save(); toast('FTP per MyWhoosh: ' + c.neu + ' W'); render(); } });
   on('bkLater', () => { S.backupSnooze = Date.now() + 7 * 86400e3; save(); render(); });
   document.querySelectorAll('[data-ill]').forEach(b => b.onclick = () => document.querySelectorAll('[data-ill]').forEach(x => x.classList.toggle('on', x === b)));
   document.querySelectorAll('[data-eve]').forEach(b => b.onclick = () => document.querySelectorAll('[data-eve]').forEach(x => x.classList.toggle('on', x === b)));
@@ -2352,7 +2405,7 @@ function renderProfilo() {
     [45, 60, 70, 75, 90, 105, 120].map(m => '<option value="' + m + '"' + ((P.indoorMax || 70) === m ? ' selected' : '') + '>' + fmtMin(m) + '</option>').join('') + '</select></div></div>' +
     '<div class="set"><div class="l"><b>Massimo sui rulli nei giorni lunghi</b><small>Quando piove o è buio nei giorni lunghi: sedute medie varie, non fondo</small></div><div class="v"><select id="pIndoorMaxL">' +
     [70, 75, 90, 105, 120].map(m => '<option value="' + m + '"' + ((P.indoorMaxLong || 90) === m ? ' selected' : '') + '>' + fmtMin(m) + '</option>').join('') + '</select></div></div>' +
-    '<div class="set"><div class="l"><b>Tacx e Stages</b><small>' + esc(tacxText(P.ftp) || 'Confronta una volta i watt medi di una seduta su MyWhoosh e sul Fenix') + '</small></div><button class="btn sm" id="pTacx">' + (P.tacx ? 'Rifai' : 'Confronta') + '</button></div>' +
+    '<div class="set"><div class="l"><b>Tacx e Stages</b><small>' + esc(tacxText(P.ftp) || 'Confronta una volta i watt medi di una seduta su MyWhoosh e sul Fenix') + (calibTxt() ? '<br>' + esc(calibTxt()) : '') + '</small></div><button class="btn sm" id="pTacx">' + (P.tacx ? 'Rifai' : 'Confronta') + '</button></div>' +
     '<div class="set"><div class="l"><b>Batteria fascia cardio</b><small>' + (() => { const x = S.hrmBat && S.hrmBat.last, lv = hrmLevel(x);
       if (!x) return 'Nessuna lettura ancora: SMG la prende dal file della prossima attività con la fascia.';
       return (lv === 'cambia' ? 'Da ricaricare' : lv === 'presto' ? 'Quasi scarica, ricaricala presto' : 'Carica') + ' · ' + shortDate(x.d) + ': ' + (x.lvl != null ? x.lvl + '%' : '') + (x.st ? ' (' + (BAT_ST[x.st] || x.st) + ')' : '') +
@@ -2539,6 +2592,7 @@ const GUIDE = [
     <li>FTP, FC e passo di soglia SMG li legge da Intervals: <b>si cambiano lì</b> (e se vuoi anche su Garmin, per le zone dell'orologio).</li></ul>`],
   ['indoor', 'Rulli e potenza', `<ul><li><b>Su MyWhoosh</b> il Tacx è l'unico misuratore e comanda l'ERG. Gli Stages non si collegano a MyWhoosh: restano solo sul <b>Fenix</b>, che registra la stessa seduta. Sul Fenix puoi avviare anche la seduta SMG (stessa durata, passi automatici, autovalutazione a fine allenamento): fai partire insieme Fenix e MyWhoosh e spegni sul Fenix gli avvisi di obiettivo, perché con Tacx e Stages che leggono diverso suonerebbero di continuo. Sul Fenix non abbinare il Tacx come rullo o come potenza. Su Intervals tieni solo l'attività del Fenix (l'importazione da MyWhoosh è disattivata); su Strava tieni quella di MyWhoosh, per il dislivello virtuale.</li>
     <li><b>Prima di ogni seduta</b> azzera gli Stages dal Fenix (Calibra, pedivella ferma in verticale). Ogni tanto calibra anche il Tacx dall'app Tacx.</li>
+    <li><b>Taratura Tacx/Stages</b>: il riferimento è uno solo, gli <b>Stages</b>: con loro fai il test FTP, quindi le zone sono le loro. Il Tacx segue un'FTP corretta su MyWhoosh. Dalla v1.92 SMG ricontrolla la taratura da solo dopo ogni seduta sui rulli fatta come da programma: in soglia e sweet spot confronta i watt degli Stages con l'obiettivo. Se nelle ultime sedute lo scarto resta oltre il 3%, in Oggi compare l'avviso con l'FTP da mettere su MyWhoosh; una seduta sola fuori non basta. Il risultato è in Profilo, voce Tacx e Stages, insieme a quanti blocchi erano in zona. A cadenza bassa e nelle sedute medie lo scarto è di solito più alto che in soglia: è normale.</li>
     <li><b>Pila degli Stages</b>: dopo ogni uscita in bici con il Fenix, SMG scarica da Intervals il file originale e legge la tensione della pila che il Fenix registra all'inizio e alla fine. Una CR2032 nuova ha circa 3 V: sotto 2,7 V in Oggi compare l'avviso "meglio cambiarla presto", sotto 2,6 V (o se lo stato è "bassa") "da cambiare". La lettura sta anche nel Profilo (Batteria Stages), sotto Tacx e Stages. Dalla v1.91 legge <b>tutte e due le pile</b>: quella di destra nel file c'è a fine seduta, quindi SMG mostra i due lati con la lettura finale (di solito più alta di quella iniziale). L'avviso scatta se uno dei due è basso. Conviene comunque cambiarle insieme. Allo stesso modo legge la <b>carica della fascia cardio</b> (HRM 600, in %): sotto il 20% in Oggi compare "ricaricala presto", sotto il 10% (o con stato "bassa") "da ricaricare"; la lettura sta nel Profilo (Batteria fascia cardio). Le soglie sono indicative: con le pile che calano, la trasmissione può cadere anche prima che lo stato diventi "bassa" (12/12: segnale perso per 57″ e 36″ con 2,69 V e stato "ok").</li>
     <li><b>Confronto Tacx / Stages</b>, una volta sola (Profilo → <b>Tacx e Stages</b>): dopo una seduta regolare scrivi i watt medi letti su MyWhoosh e sul Fenix. Entro il 3% non serve niente. Oltre, SMG ti dice quale FTP impostare su MyWhoosh (FTP × watt Tacx ÷ watt Stages), così in ERG pedali ai watt giusti; su Intervals e Garmin resta l'FTP vera. Rifallo solo se cambi qualcosa (batteria degli Stages, aggiornamento del Tacx).</li>
     <li><b>Test FTP</b>: ERG acceso per riscaldamento, allunghi e defaticamento; spento solo per i 20 minuti, in cui regoli lo sforzo con i rapporti guardando i watt sul Fenix. Fenix e MyWhoosh partono insieme e restano attivi tutti e due per tutta la seduta: MyWhoosh comanda il Tacx, il Fenix registra gli Stages e il risultato sono i suoi watt. Scegli un percorso piatto su MyWhoosh. Il Lap del Fenix parte da solo all'inizio dei 20 minuti. I test di Garmin e MyWhoosh hanno protocolli diversi: per confrontare i risultati nel tempo usa sempre quello di SMG.</li></ul>`],
@@ -2970,7 +3024,7 @@ function render() {
 /* ------------------------------------------------------------------ */
 let lastDay = today();
 async function boot() {
-  render();
+  calibUpdate(); render();
   const d = today(); const p = S.plans[d];
   const got = await fetchWeather(false);
   if (got) { const q = S.plans[d]; if (q && q.status === 'planned' && !q.lightUsed && !q.wxUsed && !(q.opts && Object.keys(q.opts).length)) refreshToday(true); render(); }
