@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.90';
+const APP_V = '1.91';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -809,7 +809,9 @@ async function icuAct(path) {
 }
 /* ---------- Batteria degli Stages dal file originale dell'attività (FIT del Fenix conservato da Intervals) ---------- */
 // Il Fenix scrive nei messaggi device_info (globale 23) la tensione della pila di ogni sensore all'inizio e alla fine.
-// Gli Stages a due lati trasmettono come un solo sensore (il principale): la pila dell'altro lato nel file non c'è.
+// Gli Stages a due lati trasmettono come un solo sensore (il principale, a sinistra), ma il Fenix scrive anche i messaggi
+// device_aux_battery_info (globale 375) con le pile numerate: 0 = la stessa di device_info, 1 = l'altro lato (scoperto il 28/12).
+// La pila 1 nel file del 28/12 c'è solo a fine seduta: si confronta con quella di fine seduta del lato principale.
 async function icuFile(id) {
   const r = await fetch('https://intervals.icu/api/v1/activity/' + encodeURIComponent(id) + '/file', { headers: { Authorization: 'Basic ' + btoa('API_KEY:' + S.icu.key.trim()) } });
   if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
@@ -821,7 +823,7 @@ async function icuFile(id) {
 // lettore FIT minimo: messaggi device_info (globale 23) dei misuratori di potenza e delle fasce cardio, con tensione, stato e carica %
 // tipi: ANT+ 11 = potenza, 120 = cardio; Bluetooth 2 = potenza, 1 = cardio (source_type 2/3); produttore 69 = Stages Cycling
 function fitBatteries(b) {
-  const out = { power: [], hr: [] };
+  const out = { power: [], hr: [], power2: [] }, aux = [], pIdx = new Set();
   if (!b || b.length < 14) return out;
   const hs = b[0], size = b[4] | b[5] << 8 | b[6] << 16 | b[7] << 24;
   if (String.fromCharCode(b[8], b[9], b[10], b[11]) !== '.FIT') return out;
@@ -846,13 +848,19 @@ function fitBatteries(b) {
         const ble = src === 2 || src === 3;
         const rec = { v: v == null || v === 0xffff ? null : Math.round(v / 256 * 100) / 100, st: st == null || st === 0xff ? null : st, lvl: lvl == null || lvl === 0xff || lvl > 100 ? null : lvl, ts };
         if (rec.v != null || rec.st != null || rec.lvl != null) {
-          if (manu === 69 || (!ble && type === 11) || (ble && type === 2)) out.power.push(rec);
+          if (manu === 69 || (!ble && type === 11) || (ble && type === 2)) { out.power.push(rec); pIdx.add(get(0, 1)); }
           else if ((!ble && type === 120) || (ble && type === 1)) out.hr.push(rec);
         }
+      }
+      if (d.glob === 375) {
+        const get = (n, sz) => { const x = d.f.find(y => y.n === n && y.s === sz); return x ? rd(i + x.o, sz, d.big) : null; };
+        const v = get(1, 2), st = get(2, 1);
+        aux.push({ dev: get(0, 1), id: get(3, 1), v: v == null || v === 0xffff ? null : Math.round(v / 256 * 100) / 100, st: st == null || st === 0xff ? null : st, lvl: null, ts: get(253, 4) });
       }
       i += d.len;
     }
   }
+  out.power2 = aux.filter(x => x.id === 1 && pIdx.has(x.dev) && (x.v != null || x.st != null));
   return out;
 }
 const fitPowerBatteries = b => fitBatteries(b).power;
@@ -860,13 +868,18 @@ const BAT_ST = { 1: 'nuova', 2: 'buona', 3: 'ok', 4: 'bassa', 5: 'critica' };
 // livello di attenzione della pila CR2032: nuova ~3,0 V; sotto 2,7 V conviene cambiarla presto, sotto 2,6 V o con stato "bassa"/"critica" va cambiata
 // fascia cardio ricaricabile (HRM 600): sotto il 20% conviene ricaricarla presto, sotto il 10% o con stato "bassa"/"critica" va ricaricata
 const hrmLevel = x => !x ? null : (x.st >= 4 || (x.lvl != null && x.lvl <= 10)) ? 'cambia' : (x.lvl != null && x.lvl <= 20) ? 'presto' : 'ok';
-const batLevel = x => !x ? null : (x.st >= 4 || (x.v != null && x.v < 2.6)) ? 'cambia' : (x.v != null && x.v < 2.7) ? 'presto' : 'ok';
+const batLevel = x => !x ? null : (x.st >= 4 || x.st2 >= 4 || (x.v != null && x.v < 2.6) || (x.v2 != null && x.v2 < 2.6)) ? 'cambia' : ((x.v != null && x.v < 2.7) || (x.v2 != null && x.v2 < 2.7)) ? 'presto' : 'ok';
+const volt = v => v == null ? '–' : v.toFixed(2).replace('.', ',') + ' V';
+// i due lati a fine seduta (l'unico momento in cui il file ha tutte e due le pile)
+const bat2Txt = x => x && (x.v2 != null || x.st2 != null) ? 'a fine seduta sinistra ' + volt(x.vEnd) + ', destra ' + volt(x.v2) + (x.st2 >= 4 ? ' (destra ' + BAT_ST[x.st2] + ')' : '') : '';
 // dopo la sincronizzazione: controlla l'ultima uscita in bici con potenza non ancora letta (una sola richiesta alla volta)
 async function stagesBatteryCheck() {
   if (!icuOn()) return;
   const sb = S.stagesBat = S.stagesBat || { hist: [], seen: [] };
   if (!S.hrmBat) sb.seen = [];   // v1.73: alla prima volta rilegge l'ultima attività anche per la fascia cardio
   const hb = S.hrmBat = S.hrmBat || { hist: [] };
+  // v1.91: rilegge le ultime 3 uscite in bici per avere subito anche la pila dell'altro lato
+  if (!sb.two) { sb.two = 1; const re = (sb.hist || []).slice(0, 3).map(h => h.id); sb.seen = sb.seen.filter(id => !re.includes(id)); }
   const cand = Object.keys(S.activities || {}).sort().reverse().slice(0, 21).flatMap(d => (S.activities[d] || []).map(a => ({ d, a })))
     .filter(x => (x.a.watts || x.a.hr) && x.a.sport !== 'strength' && x.a.id && !sb.seen.includes(x.a.id));
   if (!cand.length) return;
@@ -874,21 +887,22 @@ async function stagesBatteryCheck() {
   sb.seen = [a.id].concat(sb.seen).slice(0, 60);
   try {
     const all = fitBatteries(await icuFile(a.id));
-    const put = (store, list) => {
+    const put = (store, list, l2) => {
       if (!list.length) return;
       const vs = list.map(x => x.v).filter(v => v != null), sts = list.map(x => x.st).filter(v => v != null), lv = list.map(x => x.lvl).filter(v => v != null);
       const rec = { d, id: a.id, v: vs.length ? Math.min(...vs) : null, vEnd: vs.length ? vs[vs.length - 1] : null, st: sts.length ? Math.max(...sts) : null, lvl: lv.length ? Math.min(...lv) : null };
+      if (l2 && l2.length) { const e = l2[l2.length - 1]; rec.v2 = e.v; rec.st2 = e.st; }
       store.hist = [rec].concat((store.hist || []).filter(h => h.id !== a.id)).sort((x, y) => y.d.localeCompare(x.d)).slice(0, 12);
       store.last = store.hist[0];
     };
-    put(sb, all.power); put(hb, all.hr);
+    put(sb, all.power, all.power2); put(hb, all.hr);
     save(); if (all.power.length || all.hr.length) render();
   } catch (e) { save(); /* file non disponibile: si riprova con l'attività successiva */ }
   // se ci sono altre attività non lette (es. la corsa di ieri con la sola fascia), una alla volta con calma
   if (cand.length > 1) setTimeout(stagesBatteryCheck, 4000);
 }
 /* ---------- Tracce ridotte e fatti verificati delle ultime attività (v1.89): solo per il backup, per ricontrollare i commenti del coach ---------- */
-const TRACE_N = 14, TRACE_STEP = 10, TRACE_V = 1;
+const TRACE_N = 14, TRACE_STEP = 10, TRACE_V = 2;
 let trBusy = false, trTimer = 0;
 // un solo appuntamento alla volta: si può chiamare da più punti (avvio, ritorno in primo piano, sincronizzazione) senza doppioni
 const traceSoon = ms => { clearTimeout(trTimer); trTimer = setTimeout(traceCheck, ms); };
@@ -962,8 +976,8 @@ function stagesBatHTML(compact) {
   if (!x || (compact && lv === 'ok')) return '';
   const vTxt = x.v != null ? x.v.toFixed(2).replace('.', ',') + ' V' : '', stTxt = x.st ? 'stato ' + (BAT_ST[x.st] || x.st) : '';
   const msg = lv === 'cambia' ? 'Batteria Stages da cambiare' : lv === 'presto' ? 'Batteria Stages quasi scarica: meglio cambiarla presto' : 'Batteria Stages a posto';
-  return '<div class="keynote">' + ico('batt') + '<div><b>' + msg + '</b><br>Ultima lettura il ' + shortDate(x.d) + ': ' + [vTxt, stTxt].filter(Boolean).join(', ') +
-    '. Una CR2032 nuova ha circa 3 V. Il Fenix legge solo la pila del trasmettitore principale degli Stages: quando la cambi, cambia anche quella dell\'altro lato.</div></div>';
+  return '<div class="keynote">' + ico('batt') + '<div><b>' + msg + '</b><br>Ultima lettura il ' + shortDate(x.d) + ': ' + [vTxt, stTxt].filter(Boolean).join(', ') + (bat2Txt(x) ? '; ' + bat2Txt(x) : '') +
+    '. Una CR2032 nuova ha circa 3 V. Conviene cambiarle tutte e due insieme e rifare l\'azzeramento.</div></div>';
 }
 const hms = s => { s = Math.round(s || 0); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return h ? h + 'h' + String(m).padStart(2, '0') : m + "'" + String(x).padStart(2, '0') + '"'; };
 const n1 = v => String(Math.round(v * 10) / 10).replace('.', ',');
@@ -1572,7 +1586,7 @@ const aiSetKey = k => { try { k ? localStorage.setItem(AIK, k) : localStorage.re
 const coachSt = () => (S.coach = S.coach || { model: 'sonnet', auto: true, a: {}, m: {}, qa: [] });
 const coachOn = () => !!aiKey();
 const coachBusy = new Set();
-const COACH_V = 33;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
+const COACH_V = 34;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
 
 const COACH_SYS = `Sei il coach di Fabrizio dentro SMG – SudoMaGodo, la sua app personale di allenamento (bici da strada, MTB/gravel, rulli Tacx con MyWhoosh, corsa). Rispondi sempre in italiano, con tono diretto, concreto e amichevole, come un allenatore che lo conosce. Dai del tu.
 
@@ -1885,6 +1899,12 @@ function coachFacts(a, pl, ws, gaps, x) {
     let t = 0; const rows = [];
     // per ripetizione: i passi di lavoro consecutivi formano una finestra, i recuperi la chiudono (14/12: SFR 3×(6′ Z3 + 4′ Z2) misurata
     // come un blocco unico di 30′ con dentro i recuperi, 185 W "nei blocchi" quando le ripetizioni erano a 202 W)
+    // cadenza prevista di una finestra con passi diversi = media pesata sul tempo; prima valeva quella dell'ultimo passo
+    // (28/12: Piramide 70-80-90-100, media 85 "più bassa del previsto 98-102" quando i passi erano giusti)
+    const cadTarget = q => { const d = (q || []).reduce((x, c) => x + c.b - c.a, 0); return d ? [0, 1].map(k => Math.round(q.reduce((x, c) => x + c.cad[k] * (c.b - c.a), 0) / d)) : null; };
+    // e, se nella finestra ci sono obiettivi diversi, la cadenza vera passo per passo (primi 15 s di ogni passo esclusi: cambio di ritmo)
+    const cadSteps = q => { const by = []; (q || []).forEach(c => { if (c.b - c.a < 45) return; const k = c.txt + '|' + c.cad.join('-'); let x = by.find(y => y.k === k); if (!x) by.push(x = { k, txt: c.txt, cad: c.cad, rg: [] }); x.rg.push([c.a + 15, c.b - 3]); });
+      return by.length > 1 ? by.map(x => ({ txt: x.txt, cad: x.cad, v: avgM(C, x.rg, true) })) : null; };
     const isHard = st => /^(Z4|Z5|Z6|Z7|O4|SS|Z3)/.test(st.z);
     E.build(pl, P).forEach(sc => {
       const all = sc.steps.reduce((q, st) => q + st.d, 0), hard = sc.steps.filter(isHard).reduce((q, st) => q + st.d, 0), reps = sc.rep || 1;
@@ -1894,7 +1914,7 @@ function coachFacts(a, pl, ws, gaps, x) {
       const out = [], segs = []; let g = null;
       const flush = () => { if (g) { segs.push(g); if (g.t1 - g.t0 >= 120) out.push(g); } g = null; };
       for (let r = 0; r < reps; r++) sc.steps.forEach(st => {
-        if (isHard(st)) { if (!g) g = { t0: t, t1: t, dw: 0, dt: 0 }; g.t1 = t + st.d; if (st.cad) g.cad = st.cad; const z = E.ZONES[st.z]; if (z && z.p) { g.dw += st.d * (z.p[0] + z.p[1]) / 2; g.dt += st.d; } }
+        if (isHard(st)) { if (!g) g = { t0: t, t1: t, dw: 0, dt: 0, cads: [] }; g.t1 = t + st.d; if (st.cad) g.cads.push({ a: t, b: t + st.d, cad: st.cad, txt: st.txt }); const z = E.ZONES[st.z]; if (z && z.p) { g.dw += st.d * (z.p[0] + z.p[1]) / 2; g.dt += st.d; } }
         else flush();
         t += st.d;
       });
@@ -1905,15 +1925,15 @@ function coachFacts(a, pl, ws, gaps, x) {
         const rg = q => q.map(x => [x.t0 + 5, x.t1 - 2]), dw = segs.reduce((q, x) => q + x.dw, 0), dt = segs.reduce((q, x) => q + x.dt, 0);
         const w = avgM(W, rg(segs), true), w1 = avgM(W, rg(segs.slice(0, 3)), true), w2 = avgM(W, rg(segs.slice(-3)), true);
         rows.push({ title: sc.title + ' (' + segs.length + ' tratti forti da ' + hms(segs[0].t1 - segs[0].t0) + ', media dei soli tratti forti; primi 3: ' + R(w1) + ' W, ultimi 3: ' + R(w2) + ' W, FC ultimi 3: ' + R(avgM(H, rg(segs.slice(-3)))) + ')',
-          t0: segs[0].t0, t1: segs[segs.length - 1].t1, w, exp: dt ? dw / dt * P.ftp / 100 : null, hr: avgM(H, rg(segs)), cad: avgM(C, rg(segs), true), cadT: segs[0].cad,
+          t0: segs[0].t0, t1: segs[segs.length - 1].t1, w, exp: dt ? dw / dt * P.ftp / 100 : null, hr: avgM(H, rg(segs)), cad: avgM(C, rg(segs), true), cadT: cadTarget(segs[0].cads),
           gap: (gaps || []).some(q => q[0] < segs[segs.length - 1].t1 && q[0] + q[1] > segs[0].t0) });
       }
       out.forEach((g, k) => rows.push({ title: sc.title + (out.length > 1 ? ' ' + (k + 1) + '/' + out.length : ''), t0: g.t0, t1: g.t1, w: avg(W, g.t0 + 10, g.t1 - 10, true), exp: g.dt ? g.dw / g.dt * P.ftp / 100 : null,
-        hr: avg(H, g.t0 + 10, g.t1 - 10), cad: avg(C, g.t0 + 10, g.t1 - 10, true), cadT: g.cad, gap: (gaps || []).some(q => q[0] < g.t1 && q[0] + q[1] > g.t0) }));
+        hr: avg(H, g.t0 + 10, g.t1 - 10), cad: avg(C, g.t0 + 10, g.t1 - 10, true), cadT: cadTarget(g.cads), cadS: cadSteps(g.cads), gap: (gaps || []).some(q => q[0] < g.t1 && q[0] + q[1] > g.t0) }));
     });
     if (rows.length) {
       L.push('Blocchi di lavoro della seduta prevista, una riga per ripetizione e senza i recuperi, misurati sui dati al secondo (finestre dall\'avvio della registrazione, allineamento approssimato di qualche secondo; esclusi i secondi senza segnale):');
-      rows.forEach(r => L.push('- ' + r.title + ' (' + hms(r.t0) + '–' + hms(r.t1) + '): ' + R(r.w) + ' W' + (r.exp ? ' contro ' + R(r.exp) + ' W attesi (' + (r.w ? (r.w >= r.exp ? '+' : '') + Math.round((r.w / r.exp - 1) * 100) + '%' : '-') + ')' : '') + ', FC media ' + R(r.hr) + ', cadenza ' + R(r.cad) + (r.cadT ? ' (prevista ' + r.cadT[0] + '-' + r.cadT[1] + (r.cad && r.cad > r.cadT[1] + 5 ? ', PIÙ ALTA del previsto' : r.cad && r.cad < r.cadT[0] - 5 ? ', più bassa del previsto' : '') + ')' : '') + (r.gap ? ', con segnale perso dentro il blocco' : '')));
+      rows.forEach(r => L.push('- ' + r.title + ' (' + hms(r.t0) + '–' + hms(r.t1) + '): ' + R(r.w) + ' W' + (r.exp ? ' contro ' + R(r.exp) + ' W attesi (' + (r.w ? (r.w >= r.exp ? '+' : '') + Math.round((r.w / r.exp - 1) * 100) + '%' : '-') + ')' : '') + ', FC media ' + R(r.hr) + ', cadenza ' + R(r.cad) + (r.cadT ? ' (prevista ' + r.cadT[0] + '-' + r.cadT[1] + (r.cad && r.cad > r.cadT[1] + 5 ? ', PIÙ ALTA del previsto' : r.cad && r.cad < r.cadT[0] - 5 ? ', più bassa del previsto' : '') + ')' : '') + (r.cadS ? '; cadenza passo per passo: ' + r.cadS.map(c => c.txt + ' ' + R(c.v) + ' (prevista ' + c.cad.join('-') + ')').join(', ') : '') + (r.gap ? ', con segnale perso dentro il blocco' : '')));
       const f = rows[0], l = rows[rows.length - 1];
       if (rows.length > 1 && f.w && l.w && f.hr && l.hr) L.push('Dal primo all\'ultimo blocco: watt ' + (l.w >= f.w ? '+' : '') + Math.round(l.w - f.w) + ' W, FC ' + (l.hr >= f.hr ? '+' : '') + Math.round(l.hr - f.hr) + ' battiti' + (f.cad && l.cad ? ', cadenza ' + (l.cad >= f.cad ? '+' : '') + Math.round(l.cad - f.cad) + ' rpm' : '') + '.');
     }
@@ -2339,7 +2359,7 @@ function renderProfilo() {
         ((S.hrmBat.hist || []).length > 1 ? ' · prima: ' + S.hrmBat.hist.slice(1, 4).map(h => h.lvl != null ? h.lvl + '%' : '–').join(', ') : ''); })() + '</small></div></div>' +
     '<div class="set"><div class="l"><b>Batteria Stages</b><small>' + (() => { const x = S.stagesBat && S.stagesBat.last, lv = batLevel(x);
       if (!x) return 'Nessuna lettura ancora: SMG la prende dal file della prossima uscita in bici con il Fenix.';
-      return (lv === 'cambia' ? 'Da cambiare' : lv === 'presto' ? 'Quasi scarica, meglio cambiarla presto' : 'A posto') + ' · ' + shortDate(x.d) + ': ' + (x.v != null ? x.v.toFixed(2).replace('.', ',') + ' V' : '') + (x.st ? ' (' + (BAT_ST[x.st] || x.st) + ')' : '') +
+      return (lv === 'cambia' ? 'Da cambiare' : lv === 'presto' ? 'Quasi scarica, meglio cambiarla presto' : 'A posto') + ' · ' + shortDate(x.d) + ': ' + (x.v != null ? x.v.toFixed(2).replace('.', ',') + ' V' : '') + (x.st ? ' (' + (BAT_ST[x.st] || x.st) + ')' : '') + (bat2Txt(x) ? ' · ' + bat2Txt(x) : '') +
         ((S.stagesBat.hist || []).length > 1 ? ' · prima: ' + S.stagesBat.hist.slice(1, 4).map(h => (h.v != null ? h.v.toFixed(2).replace('.', ',') : '–')).join(', ') + ' V' : ''); })() + '</small></div></div>' +
     '<div class="set"><div class="l"><b>Cadenza come fascia</b><small>' + (P.cadRange ? 'Acceso: la fascia (es. 50–60 rpm) la mostra solo il Fenix; MyWhoosh non la legge e resta senza obiettivo di cadenza.' : 'Spento: a MyWhoosh e al Fenix arriva il valore centrale (es. 55 rpm). Acceso: la fascia intera, ma la legge solo il Fenix, non MyWhoosh.') + '</small></div>' + sw('pCadR', !!P.cadRange) + '</div></div>';
 
@@ -2519,7 +2539,7 @@ const GUIDE = [
     <li>FTP, FC e passo di soglia SMG li legge da Intervals: <b>si cambiano lì</b> (e se vuoi anche su Garmin, per le zone dell'orologio).</li></ul>`],
   ['indoor', 'Rulli e potenza', `<ul><li><b>Su MyWhoosh</b> il Tacx è l'unico misuratore e comanda l'ERG. Gli Stages non si collegano a MyWhoosh: restano solo sul <b>Fenix</b>, che registra la stessa seduta. Sul Fenix puoi avviare anche la seduta SMG (stessa durata, passi automatici, autovalutazione a fine allenamento): fai partire insieme Fenix e MyWhoosh e spegni sul Fenix gli avvisi di obiettivo, perché con Tacx e Stages che leggono diverso suonerebbero di continuo. Sul Fenix non abbinare il Tacx come rullo o come potenza. Su Intervals tieni solo l'attività del Fenix (l'importazione da MyWhoosh è disattivata); su Strava tieni quella di MyWhoosh, per il dislivello virtuale.</li>
     <li><b>Prima di ogni seduta</b> azzera gli Stages dal Fenix (Calibra, pedivella ferma in verticale). Ogni tanto calibra anche il Tacx dall'app Tacx.</li>
-    <li><b>Pila degli Stages</b>: dopo ogni uscita in bici con il Fenix, SMG scarica da Intervals il file originale e legge la tensione della pila che il Fenix registra all'inizio e alla fine. Una CR2032 nuova ha circa 3 V: sotto 2,7 V in Oggi compare l'avviso "meglio cambiarla presto", sotto 2,6 V (o se lo stato è "bassa") "da cambiare". La lettura sta anche nel Profilo (Batteria Stages), sotto Tacx e Stages. Il Fenix vede solo il trasmettitore principale degli Stages, quindi la pila dell'altro lato non si legge: quando cambi una pila, cambia anche l'altra. Allo stesso modo legge la <b>carica della fascia cardio</b> (HRM 600, in %): sotto il 20% in Oggi compare "ricaricala presto", sotto il 10% (o con stato "bassa") "da ricaricare"; la lettura sta nel Profilo (Batteria fascia cardio). Le soglie sono indicative: con le pile che calano, la trasmissione può cadere anche prima che lo stato diventi "bassa" (12/12: segnale perso per 57″ e 36″ con 2,69 V e stato "ok").</li>
+    <li><b>Pila degli Stages</b>: dopo ogni uscita in bici con il Fenix, SMG scarica da Intervals il file originale e legge la tensione della pila che il Fenix registra all'inizio e alla fine. Una CR2032 nuova ha circa 3 V: sotto 2,7 V in Oggi compare l'avviso "meglio cambiarla presto", sotto 2,6 V (o se lo stato è "bassa") "da cambiare". La lettura sta anche nel Profilo (Batteria Stages), sotto Tacx e Stages. Dalla v1.91 legge <b>tutte e due le pile</b>: quella di destra nel file c'è a fine seduta, quindi SMG mostra i due lati con la lettura finale (di solito più alta di quella iniziale). L'avviso scatta se uno dei due è basso. Conviene comunque cambiarle insieme. Allo stesso modo legge la <b>carica della fascia cardio</b> (HRM 600, in %): sotto il 20% in Oggi compare "ricaricala presto", sotto il 10% (o con stato "bassa") "da ricaricare"; la lettura sta nel Profilo (Batteria fascia cardio). Le soglie sono indicative: con le pile che calano, la trasmissione può cadere anche prima che lo stato diventi "bassa" (12/12: segnale perso per 57″ e 36″ con 2,69 V e stato "ok").</li>
     <li><b>Confronto Tacx / Stages</b>, una volta sola (Profilo → <b>Tacx e Stages</b>): dopo una seduta regolare scrivi i watt medi letti su MyWhoosh e sul Fenix. Entro il 3% non serve niente. Oltre, SMG ti dice quale FTP impostare su MyWhoosh (FTP × watt Tacx ÷ watt Stages), così in ERG pedali ai watt giusti; su Intervals e Garmin resta l'FTP vera. Rifallo solo se cambi qualcosa (batteria degli Stages, aggiornamento del Tacx).</li>
     <li><b>Test FTP</b>: ERG acceso per riscaldamento, allunghi e defaticamento; spento solo per i 20 minuti, in cui regoli lo sforzo con i rapporti guardando i watt sul Fenix. Fenix e MyWhoosh partono insieme e restano attivi tutti e due per tutta la seduta: MyWhoosh comanda il Tacx, il Fenix registra gli Stages e il risultato sono i suoi watt. Scegli un percorso piatto su MyWhoosh. Il Lap del Fenix parte da solo all'inizio dei 20 minuti. I test di Garmin e MyWhoosh hanno protocolli diversi: per confrontare i risultati nel tempo usa sempre quello di SMG.</li></ul>`],
   ['user', 'Profilo', `<ul><li><b>Test FTP</b>: vedi quando arriva il prossimo; <b>Anticipa</b> lo fa proporre al primo giorno verde di qualità. Dopo il test non devi scrivere niente: quando l'attività del Fenix arriva su Intervals, SMG trova da sola i 20 minuti con la potenza media più alta (dagli Stages), ti mostra potenza e FC medie e ti <b>chiede se aggiornare l'FTP</b> (95% della potenza). Puoi correggere i valori, confermare (FTP e FC di soglia vanno anche su Intervals.icu; ti ricorda di aggiornare MyWhoosh e Garmin Connect) oppure tenere l'FTP attuale. Se l'attività non si legge, <b>Inserisci risultato</b> funziona anche a mano, coi valori del Lap del Fenix. Se cambi l'FTP direttamente su Intervals, SMG lo prende come nuovo test.</li>
