@@ -323,7 +323,9 @@ const T = [
       const n = clamp(Math.floor((D - 28) / 12), 3, 6);
       return assemble(D, s, warmup(s, 15, true), [sec('Scalate', [st('Z4', 6, 'Salita a soglia', [70, 85]), st('Z1', 6, 'Discesa e recupero')], n)], 8);
     } },
-  { id: 'sprints', name: 'Sprint & agilità', level: 4, sports: BIKE, dur: [70, 100],
+  // livello 2 dal 30/12 (era 4): meno di 2′ a tutta e il resto in Z1-Z2, carico da seduta facile (Fabrizio: "facile e non dura").
+  // fresh: gli sprint rendono solo a gambe fresche, quindi mai il giorno dopo una seduta dura (vedi freshOk)
+  { id: 'sprints', name: 'Sprint & agilità', level: 2, fresh: true, sports: BIKE, dur: [70, 100],
     desc: 'Sprint brevissimi e a tutta con recuperi lunghi: esplosività e brillantezza. Qualità, non quantità.',
     build(D, s) {
       const main = [
@@ -705,7 +707,8 @@ function dayInfo(state, d, assume) {
     // nello scarico non contava come "la seduta media della settimana" e mercoledì veniva riproposta una chiave)
     // non per le uscite "Decido io": lì il livello è solo la sensazione scelta prima di partire, contano i dati veri
     // (25/12: corsa "mista" 56′ con RPE 2 contata come media, sabato il 40/20 spariva per "due giorni impegnativi di fila")
-    if (pv && !pv.free && pv.status === 'done' && (pv.level || 0) >= 3 && (main.min || 0) >= 0.8 * (pv.dur || 0)) level = Math.max(level, pv.level);
+    const pvL = pv ? Math.min(pv.level || 0, (TEMPLATES[pv.tid] || {}).level || 5) : 0;   // vale il livello di oggi del modello, se nel frattempo è sceso
+    if (pv && !pv.free && pv.status === 'done' && pvL >= 3 && (main.min || 0) >= 0.8 * (pv.dur || 0)) level = Math.max(level, pvL);
     return { level, sport: sp, tid: pv && pv.status === 'done' ? pv.tid : null, done: true,
              run: acts.some(a => a.sport === 'run'), runMin: acts.filter(a => a.sport === 'run').reduce((m, a) => Math.max(m, a.min || 0), 0), rpeLvl: rated ? rated.level || 2 : null,
              rpe: rated ? rated.rpe || null : null, feel: rated ? rated.feel || null : null };
@@ -845,6 +848,8 @@ function dayCfg(state, date) {
   if (sp.type === 'off') return { on: false, max: 0, long: false, special: 'off' };
   return { on: true, max: sp.max || base.max || 60, long: !!sp.long, special: 'on' };
 }
+// sedute "fresh" (sprint): solo a gambe fresche (semaforo verde, ieri niente di duro, nessun malanno o serata), mai in scarico, nei giorni lunghi (lì va il volume) o come extra
+function freshOk(t, f) { return !t.fresh || (f.light === 'green' && !(f.yesterday && f.yesterday.level >= 4) && !f.dayLong && !f.deload && !f.extra && !(f.ci && (f.ci.ill || f.ci.eve === 'party'))); }
 function templateOk(t, sport, profile, dayLong) {
   if (t.manual) return false;
   if (!t.sports.includes(sport)) return false;
@@ -1071,6 +1076,7 @@ function propose(state, date, opts) {
 
   let sport = opts.forceSport && sportAllowed(P, opts.forceSport) ? opts.forceSport : null;
 
+  const fOk = t => freshOk(t, { light, yesterday: ctx.yesterday, dayLong, deload, extra: opts.extra, ci });
   // prova a trovare la combinazione sport + seduta, scendendo di livello se serve
   let tpl = null;
   // seduta scelta esplicitamente (es. la stessa seduta portata sui rulli)
@@ -1078,11 +1084,11 @@ function propose(state, date, opts) {
     tpl = TEMPLATES[opts.forceTid]; level = tpl.level;
   }
   for (let lv = level; lv >= 1 && !tpl; lv--) {
-    const sportsTry = sport ? [sport] : cand.filter(s => (!testDue || lv !== 5 || ['indoor', 'road'].includes(s)) && T.some(t => t.level === lv && templateOk(t, s, P, dayLong)));
+    const sportsTry = sport ? [sport] : cand.filter(s => (!testDue || lv !== 5 || ['indoor', 'road'].includes(s)) && T.some(t => t.level === lv && templateOk(t, s, P, dayLong) && fOk(t)));
     if (!sportsTry.length) continue;
     const sp = sport || pickWeighted(r, sportsTry.map(s => [s, sportWeight(s) + 1e-6]));
-    let pool = T.filter(t => t.level === lv && templateOk(t, sp, P, dayLong) && !(opts.exclude || []).includes(t.id));
-    if (!pool.length) pool = T.filter(t => t.level === lv && templateOk(t, sp, P, dayLong));
+    let pool = T.filter(t => t.level === lv && templateOk(t, sp, P, dayLong) && fOk(t) && !(opts.exclude || []).includes(t.id));
+    if (!pool.length) pool = T.filter(t => t.level === lv && templateOk(t, sp, P, dayLong) && fOk(t));
     if (!pool.length) continue;
     if (opts.forceDur) { const fit = pool.filter(t => t.dur[0] <= opts.forceDur); if (fit.length) pool = fit; else if (lv > 1) continue; }
     if (testDue && lv === 5 && pool.some(t => t.test)) pool = pool.filter(t => t.test);
@@ -1177,7 +1183,8 @@ function alternatives(state, date, plan, opts, seed) {
   const collect = lv => {
     const c = [];
     sports.forEach(sp => T.forEach(t => {
-      if (t.level !== lv || t.test || t.id === plan.tid || !templateOk(t, sp, P, dayLong)) return;
+      if (t.level !== lv || t.test || t.id === plan.tid || !templateOk(t, sp, P, dayLong)
+        || !freshOk(t, { light: ref.light, yesterday: ctx.yesterday, dayLong, deload: ref.deload, extra: opts.extra, ci: (state.checkins || {})[date] })) return;
       if (t.dur[0] > (opts.forceDur || plan.dur + 10)) return;
       const last = ctx.lastUse[t.id];
       let w = (W[sp] || 0.05) / maxW * (last == null ? 1.3 : last <= 3 ? 0.08 : last <= 7 ? 0.3 : last <= 14 ? 0.7 : 1) * (thm.w[t.focus] || 1);
