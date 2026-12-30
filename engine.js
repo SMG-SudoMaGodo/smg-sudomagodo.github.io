@@ -107,6 +107,9 @@ function assemble(total, sport, wu, main, cdMin, fillerTitle, fillerFirst) {
   const cd = cooldown(sport, cdMin);
   const core = [wu, ...main];
   const fill = filler(total, [...core, cd], sport, fillerTitle);
+  // arrotondamenti: la differenza di pochi minuti va sul defaticamento (mai sotto 5′), così la seduta dura quanto promesso
+  const off = Math.round((total - totLen([...core, ...fill, cd])) * 60);
+  if (off && Math.abs(off) < 240) cd.steps[0].d = Math.max(Math.min(300, cd.steps[0].d), cd.steps[0].d + off);
   return fillerFirst ? [wu, ...fill, ...main, cd] : [...core, ...fill, cd];
 }
 
@@ -176,7 +179,7 @@ const T = [
     } },
   { id: 'free_ride', name: 'Sudo ma godo', level: 2, sports: OUT, dur: [75, 150], long: true,
     desc: "L'uscita che dà il nome all'app: niente numeri da inseguire, pedali a sensazione e ti godi il giro. Accetta la sfida del giorno, se ti va.",
-    build(D, s) { return [warmup(s, 10), sec('Libera', [st('MIX', D - 18, 'A sensazione')]), cooldown(s, 8)]; } },
+    build(D, s) { return [warmup(s, 10), sec('Libera', [Object.assign(st('MIX', D - 18, 'A sensazione'), { ifx: 0.68 })]), cooldown(s, 8)]; } },
   { id: 'long_run', name: 'Lungo lento', level: 2, sports: ['run'], dur: [55, 90], runStage: 4, long: true,
     desc: 'Corsa lunga e tranquilla, con gli ultimi minuti un filo più decisi se ti senti bene.',
     build(D, s) { return [warmup(s, 10), sec('Lungo', [st('Z2', D - 25, 'Regolare')]), sec('Finale', [st('Z3', 10, 'Un filo più deciso')]), cooldown(s, 5)]; } },
@@ -232,7 +235,7 @@ const T = [
   { id: 'tempo_climbs', name: 'Salite in tempo', level: 3, sports: OUT, dur: [60, 150],
     desc: 'Cerca le salite medie della tua zona e falle a ritmo tempo; discese e pianura per recuperare. Usa il tasto Lap a inizio salita.',
     build(D, s) {
-      const n = clamp(Math.floor((D - 25) / 14), 3, 7);
+      const n = clamp(Math.floor((D - 25) / 14), 2, 7);
       return assemble(D, s, warmup(s, 15), [sec('Salite', [st('Z3', 8, 'Salita in tempo', [70, 85]), st('Z2', 6, 'Discesa e recupero')], n)], 8);
     } },
   { id: 'fartlek', name: 'Fartlek collinare', level: 3, sports: ['mtb', 'road', 'run'], dur: [45, 110], runStage: 4,
@@ -326,15 +329,21 @@ const T = [
   // livello 2 dal 30/12 (era 4): meno di 2′ a tutta e il resto in Z1-Z2, carico da seduta facile (Fabrizio: "facile e non dura").
   // fresh: gli sprint rendono solo a gambe fresche, quindi mai il giorno dopo una seduta dura (vedi freshOk)
   { id: 'sprints', name: 'Sprint & agilità', level: 2, fresh: true, sports: BIKE, dur: [70, 100],
-    desc: 'Sprint brevissimi e a tutta con recuperi lunghi: esplosività e brillantezza. Qualità, non quantità.',
-    build(D, s) {
-      const main = [
+    desc: 'Fondo con otto sprint brevissimi a tutta: esplosività e brillantezza senza stancarti. Dopo ogni sprint recuperi piano, poi torni a ritmo fondo cambiando cadenza. Qualità, non quantità.',
+    build(D, s, r, plan) {
+      // fino al 30/12/2026 i recuperi erano tutti in Z1: quella struttura resta per rileggere la seduta fatta quel giorno
+      if (plan && plan.date <= '2026-12-30') return assemble(D, s, warmup(s, 15, true), [
         sec('Frullini', [st('Z2', 0.5, 'Frullino', [110, 120]), st('Z1', 1.5, 'Recupero')], 4),
         sec('Sprint', [st('Z7', 15 / 60, 'Sprint a tutta'), st('Z1', 3.75, 'Recupero completo')], 4),
         sec('Pausa', [st('Z2', 5, 'Fondo')]),
-        sec('Sprint lanciati', [st('Z7', 12 / 60, 'Sprint lanciato'), st('Z1', 3.8, 'Recupero completo')], 4)
-      ];
-      return assemble(D, s, warmup(s, 15, true), main, 8, 'Fondo');
+        sec('Sprint lanciati', [st('Z7', 12 / 60, 'Sprint lanciato'), st('Z1', 3.8, 'Recupero completo')], 4)], 8, 'Fondo');
+      // dal 31/12: 1′30″ di vero recupero, poi fondo a cadenza diversa (chiesto da Fabrizio: "è anche noiosa")
+      return assemble(D, s, warmup(s, 15, true), [
+        sec('Frullini', [st('Z2', 0.5, 'Frullino', [110, 120]), st('Z2', 1.5, 'Fondo', [85, 95])], 4),
+        sec('Sprint', [st('Z7', 15 / 60, 'Sprint a tutta'), st('Z1', 1.5, 'Recupero'), st('Z2', 2.25, 'Fondo agile', [95, 105])], 4),
+        sec('Cambio', [st('Z2', clamp(D - 63, 5, 12), 'Fondo a cadenza bassa', [60, 70])]),
+        sec('Sprint lanciati', [st('Z7', 12 / 60, 'Sprint lanciato'), st('Z1', 1.5, 'Recupero'), st('Z2', 2.3, 'Fondo', [85, 95])], 4)
+      ], 8, 'Fondo');
     } },
   { id: 'pyramid', name: 'Piramide', level: 4, sports: ['indoor', 'road', 'run'], dur: [55, 100], runStage: 4,
     desc: 'Sali e scendi la scala: 1-2-3-4-3-2-1 minuti. La testa pensa solo al prossimo gradino.',
@@ -1253,7 +1262,7 @@ function freeIF(plan) { return plan.sport === 'walk' ? FREE_IF_WALK[plan.freeFee
 function build(plan, profile) {
   const t = TEMPLATES[plan.tid];
   const r = rng(hash(plan.date + '|' + plan.tid + '|' + plan.dur));
-  const sections = t.build(plan.dur, plan.sport, r).filter(s => s.steps.length && secLen(s) > 0);
+  const sections = t.build(plan.dur, plan.sport, r, plan).filter(s => s.steps.length && secLen(s) > 0);
   // "Decido io": il carico stimato segue l'intensità scelta, non la zona generica "a sensazione"
   if (plan.free) { const ifx = freeIF(plan); sections.forEach(s => s.steps.forEach(x => { x.ifx = ifx; })); }
   // se la seduta supera la durata (arrotondamenti), accorcia il defaticamento

@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.94';
+const APP_V = '1.95';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1652,7 +1652,7 @@ const aiSetKey = k => { try { k ? localStorage.setItem(AIK, k) : localStorage.re
 const coachSt = () => (S.coach = S.coach || { model: 'sonnet', auto: true, a: {}, m: {}, qa: [] });
 const coachOn = () => !!aiKey();
 const coachBusy = new Set();
-const COACH_V = 34;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
+const COACH_V = 35;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
 
 const COACH_SYS = `Sei il coach di Fabrizio dentro SMG – SudoMaGodo, la sua app personale di allenamento (bici da strada, MTB/gravel, rulli Tacx con MyWhoosh, corsa). Rispondi sempre in italiano, con tono diretto, concreto e amichevole, come un allenatore che lo conosce. Dai del tu.
 
@@ -1975,12 +1975,14 @@ function coachFacts(a, pl, ws, gaps, x) {
     E.build(pl, P).forEach(sc => {
       const all = sc.steps.reduce((q, st) => q + st.d, 0), hard = sc.steps.filter(isHard).reduce((q, st) => q + st.d, 0), reps = sc.rep || 1;
       // sezione di lavoro: almeno metà del tempo da medio in su (esclude riscaldamento e defaticamento con brevi allunghi)
-      if (!all || hard / all < 0.5) { t += all * reps; return; }
+      // eccezione: serie di sprint o allunghi in bici (tanti recuperi, ma il lavoro sono quelli)
+      const spr = pl.sport !== 'run' && reps >= 3 && sc.steps.some(st => /^(Z6|Z7)$/.test(st.z));
+      if (!all || (hard / all < 0.5 && !spr)) { t += all * reps; return; }
       // i passi di lavoro di fila (anche a cavallo di due ripetizioni, come nell'over-under) restano una finestra sola
       const out = [], segs = []; let g = null;
       const flush = () => { if (g) { segs.push(g); if (g.t1 - g.t0 >= 120) out.push(g); } g = null; };
       for (let r = 0; r < reps; r++) sc.steps.forEach(st => {
-        if (isHard(st)) { if (!g) g = { t0: t, t1: t, dw: 0, dt: 0, cads: [] }; g.t1 = t + st.d; if (st.cad) g.cads.push({ a: t, b: t + st.d, cad: st.cad, txt: st.txt }); const z = E.ZONES[st.z]; if (z && z.p) { g.dw += st.d * (z.p[0] + z.p[1]) / 2; g.dt += st.d; } }
+        if (isHard(st)) { if (!g) g = { t0: t, t1: t, dw: 0, dt: 0, cads: [] }; g.t1 = t + st.d; if (st.cad) g.cads.push({ a: t, b: t + st.d, cad: st.cad, txt: st.txt }); const z = E.ZONES[st.z]; if (z && z.p && st.z !== 'Z7') { g.dw += st.d * (z.p[0] + z.p[1]) / 2; g.dt += st.d; } if (st.z === 'Z7') g.max = true; }
         else flush();
         t += st.d;
       });
@@ -1990,7 +1992,12 @@ function coachFacts(a, pl, ws, gaps, x) {
       if (!out.length && segs.length >= 3) {
         const rg = q => q.map(x => [x.t0 + 5, x.t1 - 2]), dw = segs.reduce((q, x) => q + x.dw, 0), dt = segs.reduce((q, x) => q + x.dt, 0);
         const w = avgM(W, rg(segs), true), w1 = avgM(W, rg(segs.slice(0, 3)), true), w2 = avgM(W, rg(segs.slice(-3)), true);
-        rows.push({ title: sc.title + ' (' + segs.length + ' tratti forti da ' + hms(segs[0].t1 - segs[0].t0) + ', media dei soli tratti forti; primi 3: ' + R(w1) + ' W, ultimi 3: ' + R(w2) + ' W, FC ultimi 3: ' + R(avgM(H, rg(segs.slice(-3)))) + ')',
+        // sprint a tutta: nessun obiettivo in watt; contano i picchi, cercati anche nei 10 s dopo (chi parte in ritardo sull'orologio)
+        const pk = segs[0].max ? segs.map(x => { const v = (W || []).slice(x.t0, x.t1 + 10).filter(q => q != null); return v.length ? Math.max(...v) : null; }) : null;
+        if (pk) rows.push({ title: sc.title + ' (' + segs.length + ' sprint da ' + hms(segs[0].t1 - segs[0].t0) + ' a tutta, senza obiettivo in watt; picco di ogni sprint: ' + pk.map(v => R(v)).join(', ') + ' W; la media qui accanto è dei soli sprint)',
+          t0: segs[0].t0, t1: segs[segs.length - 1].t1, w, exp: null, hr: avgM(H, rg(segs)), cad: avgM(C, rg(segs), true), cadT: null, sprint: true,
+          gap: (gaps || []).some(q => q[0] < segs[segs.length - 1].t1 && q[0] + q[1] > segs[0].t0) });
+        else rows.push({ title: sc.title + ' (' + segs.length + ' tratti forti da ' + hms(segs[0].t1 - segs[0].t0) + ', media dei soli tratti forti; primi 3: ' + R(w1) + ' W, ultimi 3: ' + R(w2) + ' W, FC ultimi 3: ' + R(avgM(H, rg(segs.slice(-3)))) + ')',
           t0: segs[0].t0, t1: segs[segs.length - 1].t1, w, exp: dt ? dw / dt * P.ftp / 100 : null, hr: avgM(H, rg(segs)), cad: avgM(C, rg(segs), true), cadT: cadTarget(segs[0].cads),
           gap: (gaps || []).some(q => q[0] < segs[segs.length - 1].t1 && q[0] + q[1] > segs[0].t0) });
       }
@@ -2001,7 +2008,7 @@ function coachFacts(a, pl, ws, gaps, x) {
       L.push('Blocchi di lavoro della seduta prevista, una riga per ripetizione e senza i recuperi, misurati sui dati al secondo (finestre dall\'avvio della registrazione, allineamento approssimato di qualche secondo; esclusi i secondi senza segnale):');
       rows.forEach(r => L.push('- ' + r.title + ' (' + hms(r.t0) + '–' + hms(r.t1) + '): ' + R(r.w) + ' W' + (r.exp ? ' contro ' + R(r.exp) + ' W attesi (' + (r.w ? (r.w >= r.exp ? '+' : '') + Math.round((r.w / r.exp - 1) * 100) + '%' : '-') + ')' : '') + ', FC media ' + R(r.hr) + ', cadenza ' + R(r.cad) + (r.cadT ? ' (prevista ' + r.cadT[0] + '-' + r.cadT[1] + (r.cad && r.cad > r.cadT[1] + 5 ? ', PIÙ ALTA del previsto' : r.cad && r.cad < r.cadT[0] - 5 ? ', più bassa del previsto' : '') + ')' : '') + (r.cadS ? '; cadenza passo per passo: ' + r.cadS.map(c => c.txt + ' ' + R(c.v) + ' (prevista ' + c.cad.join('-') + ')').join(', ') : '') + (r.gap ? ', con segnale perso dentro il blocco' : '')));
       const f = rows[0], l = rows[rows.length - 1];
-      if (rows.length > 1 && f.w && l.w && f.hr && l.hr) L.push('Dal primo all\'ultimo blocco: watt ' + (l.w >= f.w ? '+' : '') + Math.round(l.w - f.w) + ' W, FC ' + (l.hr >= f.hr ? '+' : '') + Math.round(l.hr - f.hr) + ' battiti' + (f.cad && l.cad ? ', cadenza ' + (l.cad >= f.cad ? '+' : '') + Math.round(l.cad - f.cad) + ' rpm' : '') + '.');
+      if (rows.length > 1 && !f.sprint && f.w && l.w && f.hr && l.hr) L.push('Dal primo all\'ultimo blocco: watt ' + (l.w >= f.w ? '+' : '') + Math.round(l.w - f.w) + ' W, FC ' + (l.hr >= f.hr ? '+' : '') + Math.round(l.hr - f.hr) + ' battiti' + (f.cad && l.cad ? ', cadenza ' + (l.cad >= f.cad ? '+' : '') + Math.round(l.cad - f.cad) + ' rpm' : '') + '.');
     }
   }
   // corsa: minuti sopra il tetto del fondo e FC prima/seconda metà
@@ -2615,7 +2622,7 @@ const GUIDE = [
     <li><b>Obiettivi della corsa</b>: i percorsi sono collinari, quindi il passo non dice quanto stai spingendo. Le sedute di corsa usano la <b>FC di soglia della corsa</b>: fondo sotto un tetto di battiti, tempo, sweet spot e soglia in una fascia di battiti (con l'RPE accanto); le ripetute brevi e forti (VO2max, 30/30, salite brevi) vanno a <b>RPE</b>, perché il cuore non fa in tempo a salire, e sul Fenix arrivano senza obiettivo. Su Intervals tieni aggiornata la FC di soglia della corsa: è quella che il Fenix usa per le fasce.</li>
     <li><b>Avviare la seduta di corsa sul Fenix</b>: Start → Corsa, poi tieni premuto Menu → Allenamento → Allenamenti (o Calendario allenamenti) → la seduta SMG → <b>Esegui allenamento</b>, e solo allora Start. Prima del via in alto devi vedere il primo passo (per esempio "Corsa molto facile 8:00"); se no parte una corsa libera, senza avvisi né fine seduta. Meglio selezionarla all'aperto, subito prima di partire: se la schermata resta ferma a lungo l'orologio può tornare al quadrante e perdere la seduta.</li>
     <li><b>Coach AI</b>: con una chiave API di Anthropic (Profilo → Coach AI, poi <b>Salva e prova</b>: il riquadro verde "Collegato" conferma che funziona, quello rosso dice il motivo) in Oggi compare la card <b>Il coach</b>. Fa tre cose: commenta da solo le attività di oggi o di ieri appena arrivano da Intervals (interruttore <b>Commento automatico</b>); se accendi <b>Commento al check-in</b> (spento di default dal 13/12), quando nel check-in segni un dolore o scrivi una <b>nota per il coach</b> ti dice come regolarti; le note restano comunque nel contesto del coach; risponde alle domande che scrivi in fondo alla card (la risposta resta visibile fino a fine giornata, oppure la togli con <b>Nascondi</b>). Conosce le ultime due settimane, le corse della settimana, le proposte di SMG per i prossimi 4 giorni e il piano di ripresa della corsa; per commentare un'attività legge da Intervals il dettaglio completo (potenza, NP, FC, deriva, zone e i singoli blocchi) e lo confronta blocco per blocco con la seduta prevista (abbinando i blocchi per minuto di inizio, perché Intervals a volte unisce due passi in uno o ne spezza uno in due, e in quel caso te lo dice chiaramente), e ha l'ordine di non contraddirlo e di non inventare dati. Non cambia mai la seduta: per cambiarla ti indica Alternative, Decido io o Oggi salto. Se qualcosa va storto la card mostra il motivo con <b>Riprova</b>; al massimo due tentativi automatici per commento, e i commenti già fatti non si ripagano riaprendo l'app. Ogni risposta costa una frazione di centesimo; la chiave resta solo sul telefono e non va nei backup. Ogni risposta passa da un <b>controllo automatico</b>: un secondo modello, economico, la confronta con i dati e con le regole (giorni, sedute dei prossimi giorni, numeri, corse, piano), e se trova contraddizioni la fa riscrivere una volta. I confronti col passato ("il valore migliore degli ultimi 14 giorni" e simili) li calcola SMG, non il coach: lui può solo citarli. Se hai scelto <b>Oggi salto</b>, il commento del check-in si rifà sapendolo. Anche la sequenza dei prossimi giorni (cosa c'è il giorno prima di una seduta chiave) la controlla SMG, e il coach riceve i motivi di ogni proposta, così se una seduta annunciata prima sparisce può dirti perché: il coach parla di errore del motore solo se SMG lo segnala, e non ti chiede cose che hai già scritto nelle note. Sotto ogni risposta vedi "✓ controllato sui dati" oppure "✓ corretto dopo il controllo automatico". I fatti principali (watt e FC di ogni blocco rispetto all'atteso; nelle ripetute brevi come il 40/20 una riga per serie con la media dei soli tratti forti e il confronto tra le prime e le ultime ripetute, minuti sopra il tetto nella corsa, segnale perso) li calcola SMG nel codice e li passa al coach come <b>fatti verificati</b>, così non deve fare conti. Se trovi comunque un errore, tocca <b>Segnala errore</b> sotto la risposta e scrivi in due parole cosa non va: il commento viene rifatto tenendone conto, e il coach vede gli ultimi errori segnalati per non ripeterli (restano anche nel backup). Nel Profilo puoi scegliere il modello: Sonnet (normale), Haiku (costa meno, ragiona peggio) o Opus (il più accurato, costa sensibilmente di più).</li>
-    <li><b>Sprint & agilità</b>: dalla v1.94 è una seduta <b>facile</b> (prima era segnata come dura). Ha meno di 2 minuti a tutta e il resto è leggero, quindi non occupa più il posto di una seduta di qualità e il giorno dopo non è obbligato lo scarico. SMG la propone solo a gambe fresche: semaforo verde, niente seduta dura il giorno prima, mai nei giorni lunghi o in scarico.</li>
+    <li><b>Sprint & agilità</b>: è una seduta <b>facile</b> (livello Fondo; fino alla v1.93 era segnata come dura): otto sprint, meno di 2 minuti a tutta in tutto. Dalla v1.95 dopo ogni sprint recuperi un minuto e mezzo in Z1 e poi torni in Z2, con cadenze diverse: è un fondo con gli sprint dentro. SMG la propone solo a gambe fresche: semaforo verde, niente seduta dura il giorno prima, mai nei giorni lunghi o in scarico.</li>
     <li><b>Sedute chiave</b>: le sedute dure (livello Duro e Molto duro), i test FTP e, nella settimana di scarico, l'unica seduta media hanno una stella gialla: in Oggi l'etichetta <b>Seduta chiave</b> e un bordo dorato, nel Diario la stella accanto al nome. Sono quelle da non saltare: se il tempo è poco si accorcia il fondo degli altri giorni. Col semaforo arancione una seduta chiave dura non viene proposta (l'arancione consente al massimo una seduta media): slitta, e SMG la ripropone al primo giorno verde. Col rosso o quando stai male si saltano.</li>
     <li><b>Livello delle corse</b>: per decidere quanto è stata dura una corsa SMG guarda la frequenza cardiaca rispetto alla FC di soglia della corsa, non l'intensità di Intervals, che può venire dalla potenza stimata dal polso o da soglie di corsa vecchie.</li>
     <li><b>La tua settimana</b>: giorni attivi, giorni lunghi, durata massima e ora in cui esci di solito (serve per buio e meteo).</li>
