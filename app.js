@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.95';
+const APP_V = '1.96';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1652,7 +1652,7 @@ const aiSetKey = k => { try { k ? localStorage.setItem(AIK, k) : localStorage.re
 const coachSt = () => (S.coach = S.coach || { model: 'sonnet', auto: true, a: {}, m: {}, qa: [] });
 const coachOn = () => !!aiKey();
 const coachBusy = new Set();
-const COACH_V = 35;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
+const COACH_V = 36;   // versione delle istruzioni: cambiandola i commenti già fatti si rigenerano
 
 const COACH_SYS = `Sei il coach di Fabrizio dentro SMG – SudoMaGodo, la sua app personale di allenamento (bici da strada, MTB/gravel, rulli Tacx con MyWhoosh, corsa). Rispondi sempre in italiano, con tono diretto, concreto e amichevole, come un allenatore che lo conosce. Dai del tu.
 
@@ -2017,7 +2017,19 @@ function coachFacts(a, pl, ws, gaps, x) {
     L.push('Corsa: tetto del fondo ' + cap + ' bpm (89% della soglia di corsa ' + (P.lthrRun || P.lthr) + '); secondi sopra il tetto ' + over + ' (' + Math.round(over / 60) + ' min); FC media prima metà ' + R(avg(H, 0, half)) + ', seconda metà ' + R(avg(H, half, H.length)) + '; FC max ' + R(Math.max(...H.filter(v => v != null))) + '.');
     // dove: tratti sopra il tetto (uniti se a meno di 30 s), al minuto dall'avvio
     const segs = []; H.forEach((v, k) => { if (v > cap) { const g = segs[segs.length - 1]; if (g && k - g[1] <= 30) g[1] = k; else segs.push([k, k]); } });
-    if (segs.length) L.push('Tratti sopra il tetto (minuto dall\'avvio): ' + segs.slice(0, 5).map(g => Math.floor(g[0] / 60) + '′' + (g[1] - g[0] >= 60 ? '–' + Math.ceil(g[1] / 60) + '′' : '') + ' (' + (g[1] - g[0] + 1) + ' s)').join(', ') + (segs.length > 5 ? ' e altri ' + (segs.length - 5) : '') + '; durata della corsa ' + Math.round(H.length / 60) + ' min.');
+    // fase della seduta prevista a ogni secondo (v1.96): il 31/12 il coach vedeva solo i primi 5 tratti e ha messo sugli allunghi quelli in salita della corsa facile
+    const fas = []; if (pl && !pl.rest && !pl.free && pl.sport === 'run' && pl.tid && E.TEMPLATES[pl.tid]) { let t = 0; E.build(pl, P).forEach(sc => { t += (sc.rep || 1) * sc.steps.reduce((q, st) => q + st.d, 0); fas.push([t, sc.title]); }); }
+    const fase = k => { if (!fas.length) return ''; const f = fas.find(q => k < q[0]); return f ? f[1] : 'oltre la durata prevista'; };
+    const mmss = k => Math.floor(k / 60) + '′' + String(k % 60).padStart(2, '0') + '″';
+    const mx = Math.max(...H.filter(v => v != null)), kx = H.indexOf(mx);
+    L.push('FC massima ' + R(mx) + ' al minuto ' + mmss(kx) + (fase(kx) ? ' (' + fase(kx) + ')' : '') + '.');
+    if (segs.length) {
+      const det = segs.map(g => { const v = H.slice(g[0], g[1] + 1); return { a: g[0], n: v.filter(q => q > cap).length, m: Math.max(...v.filter(q => q != null)) }; });
+      const show = det.length > 15 ? det.slice().sort((p, q) => q.n - p.n).slice(0, 15).sort((p, q) => p.a - q.a) : det;
+      if (fas.length) { const by = {}; H.forEach((v, k) => { if (v > cap) by[fase(k)] = (by[fase(k)] || 0) + 1; }); L.push('Secondi sopra il tetto per fase della seduta (orari previsti dall\'avvio): ' + Object.keys(by).map(k => k + ' ' + by[k] + ' s').join(', ') + '.'); }
+      L.push((show.length < det.length ? 'I 15 tratti più lunghi sopra il tetto su ' + det.length : 'Tutti i tratti sopra il tetto') + ' (minuto di inizio, secondi sopra il tetto, FC massima del tratto): ' +
+        show.map(g => mmss(g.a) + (fase(g.a) ? ' ' + fase(g.a) : '') + ' (' + g.n + ' s, max ' + R(g.m) + ')').join(', ') + '; durata della corsa ' + Math.round(H.length / 60) + ' min.');
+    }
     if (pl && !pl.rest && pl.dur) L.push('Durata: ' + Math.round((x.moving_time || x.elapsed_time || 0) / 60) + ' min contro ' + pl.dur + ' previsti' + (pl.free ? ' (durata scelta da lui con "Decido io")' : '') + '.');
   }
   return L.length ? 'FATTI VERIFICATI DA SMG (calcolati nel codice sui dati al secondo: sono corretti, usali così come sono e non ricalcolarli diversamente):\n' + L.join('\n') : '';
