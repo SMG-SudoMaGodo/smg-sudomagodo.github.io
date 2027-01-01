@@ -4,7 +4,7 @@
 const E = window.SMG;
 const KEY = 'smg-v1';
 const ENGINE_V = 1;
-const APP_V = '1.96';
+const APP_V = '1.97';
 const ICU = 'https://intervals.icu/api/v1/athlete/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -916,7 +916,7 @@ async function stagesBatteryCheck() {
   if (cand.length > 1) setTimeout(stagesBatteryCheck, 4000);
 }
 /* ---------- Tracce ridotte e fatti verificati delle ultime attività (v1.89): solo per il backup, per ricontrollare i commenti del coach ---------- */
-const TRACE_N = 14, TRACE_STEP = 10, TRACE_V = 2;
+const TRACE_N = 14, TRACE_STEP = 10, TRACE_V = 3;
 let trBusy = false, trTimer = 0;
 // un solo appuntamento alla volta: si può chiamare da più punti (avvio, ritorno in primo piano, sincronizzazione) senza doppioni
 const traceSoon = ms => { clearTimeout(trTimer); trTimer = setTimeout(traceCheck, ms); };
@@ -1977,12 +1977,15 @@ function coachFacts(a, pl, ws, gaps, x) {
       // sezione di lavoro: almeno metà del tempo da medio in su (esclude riscaldamento e defaticamento con brevi allunghi)
       // eccezione: serie di sprint o allunghi in bici (tanti recuperi, ma il lavoro sono quelli)
       const spr = pl.sport !== 'run' && reps >= 3 && sc.steps.some(st => /^(Z6|Z7)$/.test(st.z));
-      if (!all || (hard / all < 0.5 && !spr)) { t += all * reps; return; }
+      // eccezione: fondo con un tratto lungo (almeno 5′) da medio in su, es. Fondo in crescendo: si misura solo quel tratto
+      // (1/1/2027: 11′ a ritmo tempo su 72′, i fatti erano vuoti e il coach si basava sui blocchi di Intervals)
+      const lng = hard / all < 0.5 && !spr && sc.steps.some(st => isHard(st) && st.d >= 300);
+      if (!all || (hard / all < 0.5 && !spr && !lng)) { t += all * reps; return; }
       // i passi di lavoro di fila (anche a cavallo di due ripetizioni, come nell'over-under) restano una finestra sola
       const out = [], segs = []; let g = null;
       const flush = () => { if (g) { segs.push(g); if (g.t1 - g.t0 >= 120) out.push(g); } g = null; };
       for (let r = 0; r < reps; r++) sc.steps.forEach(st => {
-        if (isHard(st)) { if (!g) g = { t0: t, t1: t, dw: 0, dt: 0, cads: [] }; g.t1 = t + st.d; if (st.cad) g.cads.push({ a: t, b: t + st.d, cad: st.cad, txt: st.txt }); const z = E.ZONES[st.z]; if (z && z.p && st.z !== 'Z7') { g.dw += st.d * (z.p[0] + z.p[1]) / 2; g.dt += st.d; } if (st.z === 'Z7') g.max = true; }
+        if (isHard(st)) { if (!g) g = { t0: t, t1: t, dw: 0, dt: 0, cads: [], txt: st.txt }; g.t1 = t + st.d; if (st.cad) g.cads.push({ a: t, b: t + st.d, cad: st.cad, txt: st.txt }); const z = E.ZONES[st.z]; if (z && z.p && st.z !== 'Z7') { g.dw += st.d * (z.p[0] + z.p[1]) / 2; g.dt += st.d; } if (st.z === 'Z7') g.max = true; }
         else flush();
         t += st.d;
       });
@@ -2001,7 +2004,7 @@ function coachFacts(a, pl, ws, gaps, x) {
           t0: segs[0].t0, t1: segs[segs.length - 1].t1, w, exp: dt ? dw / dt * P.ftp / 100 : null, hr: avgM(H, rg(segs)), cad: avgM(C, rg(segs), true), cadT: cadTarget(segs[0].cads),
           gap: (gaps || []).some(q => q[0] < segs[segs.length - 1].t1 && q[0] + q[1] > segs[0].t0) });
       }
-      out.forEach((g, k) => rows.push({ title: sc.title + (out.length > 1 ? ' ' + (k + 1) + '/' + out.length : ''), t0: g.t0, t1: g.t1, w: avg(W, g.t0 + 10, g.t1 - 10, true), exp: g.dt ? g.dw / g.dt * P.ftp / 100 : null,
+      out.forEach((g, k) => rows.push({ title: sc.title + (lng ? ', solo il tratto «' + g.txt + '»' : '') + (out.length > 1 ? ' ' + (k + 1) + '/' + out.length : ''), t0: g.t0, t1: g.t1, w: avg(W, g.t0 + 10, g.t1 - 10, true), exp: g.dt ? g.dw / g.dt * P.ftp / 100 : null,
         hr: avg(H, g.t0 + 10, g.t1 - 10), cad: avg(C, g.t0 + 10, g.t1 - 10, true), cadT: cadTarget(g.cads), cadS: cadSteps(g.cads), gap: (gaps || []).some(q => q[0] < g.t1 && q[0] + q[1] > g.t0) }));
     });
     if (rows.length) {
